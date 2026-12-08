@@ -197,6 +197,12 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+
+                    Section("About") {
+                        NavigationLink("About Reconciler") {
+                            AboutView()
+                        }
+                    }
                 }
                 .appCardRows()
             }

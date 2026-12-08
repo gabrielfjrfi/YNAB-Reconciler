@@ -182,3 +182,12 @@ struct StartDateTests {
         #expect(model.balanceWarning == nil)
     }
 }
+
+/// Links shown on the About screen (plan 004).
+@MainActor
+struct AppLinksTests {
+    @Test func privacyAndSupportURLs() {
+        #expect(AppLinks.privacy.absoluteString == "https://gabrielfjrfi.github.io/YNAB-Reconciler/privacy")
+        #expect(AppLinks.support.absoluteString == "https://github.com/gabrielfjrfi/YNAB-Reconciler/issues")
+    }
+}

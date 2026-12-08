@@ -84,7 +84,7 @@ creating the file adds it), with:
 ### 6. Scrub the real Up account ID from input fixtures
 
 In these three files, replace every occurrence of the real Up account ID (the
-UUID starting `554182c7-`) with `00000000-0000-4000-8000-000000000001`:
+UUID in every `relationships.account.links.related` URL) with `00000000-0000-4000-8000-000000000001`:
 
 - `Fixtures/up.json`
 - `TransactionKit/Tests/TransactionKitTests/TestResources/up.json`
@@ -113,7 +113,7 @@ questions* instead of changing tests.
    the disclaimer text exactly.
 5. Tapping each link opens Safari at the right URL (the privacy page may 404
    until it is published; that is fine).
-6. `grep -r 554182c7 .` (excluding `.git`) finds nothing.
+6. A search for the old account ID (excluding `.git`) finds nothing.
 7. Debug and Release builds succeed; engine and app tests pass.
 
 ## Tests
