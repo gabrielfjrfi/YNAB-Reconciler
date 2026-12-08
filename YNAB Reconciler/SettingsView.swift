@@ -237,6 +237,7 @@ struct SettingsView: View {
     }
 }
 
+#if DEBUG
 #Preview("Settings") {
     SettingsView(model: .fixturePreview())
 }
@@ -245,3 +246,4 @@ struct SettingsView: View {
     SettingsView(model: .fixturePreview())
         .environment(\.dynamicTypeSize, .accessibility5)
 }
+#endif

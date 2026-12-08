@@ -319,9 +319,10 @@ final class ReconcileViewModel {
                 subtotalCents: reconciliation.totals.queryTotalCents
             )
         ]
-        let sentRows = groups.flatMap(\.rows).filter(isLocked)
+        // Newest first; `sorted` keeps the engine's order for rows on the same day.
+        let sentRows = groups.flatMap(\.rows).filter(isLocked).sorted { $0.date > $1.date }
         let pendingGroups = groups.map { group in
-            let rows = group.rows.filter { !isLocked($0) }
+            let rows = group.rows.filter { !isLocked($0) }.sorted { $0.date > $1.date }
             return ActionGroup(
                 id: group.id,
                 title: group.title,
@@ -371,14 +372,24 @@ final class ReconcileViewModel {
         !Calendar.current.isDate(settings.startDate, inSameDayAs: automaticStartDate)
     }
 
-    var startDateCaption: String {
-        if reconciliation != nil {
-            let date = (reconciledStartDate ?? settings.startDate)
-                .formatted(.dateTime.day().month(.abbreviated).year())
-            return "Reconciled from \(date)"
-        }
-        let date = settings.startDate.formatted(.dateTime.day().month(.abbreviated).year())
-        return "Reconciling from \(date)"
+    /// Shown only while results from a successful refresh are on screen.
+    var startDateCaption: String? {
+        guard reconciliation != nil, let reconciledStartDate else { return nil }
+        return "Reconciled from \(reconciledStartDate.formatted(Self.startDateFormat))"
+    }
+
+    /// The second line of the "Ready to reconcile" card.
+    var readyCardDateLine: String {
+        "from \(settings.startDate.formatted(Self.startDateFormat))"
+    }
+
+    private static let startDateFormat = Date.FormatStyle.dateTime.day().month(.abbreviated).year()
+
+    /// Records a refresh that ended without new results: the message is shown and the
+    /// "Reconciled from" caption goes, because what is on screen may be out of date.
+    func markRefreshFailed(_ message: String) {
+        statusMessage = message
+        reconciledStartDate = nil
     }
 
     func useAutomaticStartDate() {
@@ -397,11 +408,11 @@ final class ReconcileViewModel {
             return
         }
         guard !upToken.isEmpty, !ynabToken.isEmpty else {
-            statusMessage = "Add both API tokens in Settings before refreshing."
+            markRefreshFailed("Add both API tokens in Settings before refreshing.")
             return
         }
         guard !settings.ynabPlanID.isEmpty, !settings.ynabAccountID.isEmpty else {
-            statusMessage = "Choose a YNAB plan and account in Settings before refreshing."
+            markRefreshFailed("Choose a YNAB plan and account in Settings before refreshing.")
             return
         }
         isRefreshing = true
@@ -461,19 +472,19 @@ final class ReconcileViewModel {
         } catch is CancellationError {
             statusMessage = nil
         } catch RefreshFailure.overallTimeout {
-            statusMessage = "Refresh stopped after 3 minutes. Try a more recent start date or try again."
+            markRefreshFailed("Refresh stopped after 3 minutes. Try a more recent start date or try again.")
         } catch NetworkError.timedOut {
-            statusMessage = "A request timed out after 30 seconds. Check your connection and try again."
+            markRefreshFailed("A request timed out after 30 seconds. Check your connection and try again.")
         } catch NetworkError.paginationLoop {
-            statusMessage = "Up returned a repeated pagination link. Refresh stopped to prevent an infinite loop."
+            markRefreshFailed("Up returned a repeated pagination link. Refresh stopped to prevent an infinite loop.")
         } catch NetworkError.invalidToken {
-            statusMessage = "An API token is invalid or has been revoked. Check Settings."
+            markRefreshFailed("An API token is invalid or has been revoked. Check Settings.")
         } catch NetworkError.wrongPlanOrAccount {
-            statusMessage = "The YNAB plan or account could not be found. Check Settings."
+            markRefreshFailed("The YNAB plan or account could not be found. Check Settings.")
         } catch NetworkError.rateLimited {
-            statusMessage = "The service is rate limited. Try refreshing later."
+            markRefreshFailed("The service is rate limited. Try refreshing later.")
         } catch {
-            statusMessage = "Refresh failed. Try again in a moment."
+            markRefreshFailed("Refresh failed. Try again in a moment.")
         }
     }
 

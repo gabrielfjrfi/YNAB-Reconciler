@@ -32,7 +32,7 @@ extension ReconcileViewModel {
             fixtureRefresh: { [box] in
                 guard let model = box.model else { return }
                 if refreshFails {
-                    model.statusMessage = "Refresh failed. Try again in a moment."
+                    model.markRefreshFailed("Refresh failed. Try again in a moment.")
                 } else {
                     model.installEdgeFixtures()
                 }

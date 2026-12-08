@@ -278,6 +278,7 @@ struct CategoryPickerView: View {
     }
 }
 
+#if DEBUG
 #Preview("Row detail") {
     let model = ReconcileViewModel.fixturePreview()
     let row = model.actionGroups.first(where: { $0.id == .add })!.rows.first!
@@ -338,3 +339,4 @@ struct CategoryPickerView: View {
     }
     .preferredColorScheme(.dark)
 }
+#endif

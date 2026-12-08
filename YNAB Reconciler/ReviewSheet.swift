@@ -208,6 +208,8 @@ private struct ReviewTotal: View {
     }
 }
 
+#if DEBUG
 #Preview("Review · Dry run") {
     ReviewSheet(model: .dryRunFixturePreview(), review: .fixturePreview())
 }
+#endif

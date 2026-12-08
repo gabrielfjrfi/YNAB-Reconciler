@@ -103,11 +103,20 @@ struct StartDateTests {
     }
 
     // 5
-    @Test func emptyStateCaptionSaysReconciling() {
+    @Test func emptyStateHasNoCaptionAndShowsDateOnTheCard() {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
         #expect(model.reconciliation == nil)
-        #expect(model.startDateCaption == "Reconciling from \(formatted(monthStart))")
+        #expect(model.startDateCaption == nil)
+        #expect(model.readyCardDateLine == "from \(formatted(monthStart))")
+    }
+
+    @Test func cardDateLineFollowsSettingsInEmptyState() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel()
+        model.settings.startDate = otherDate
+        #expect(model.readyCardDateLine == "from \(formatted(otherDate))")
+        #expect(model.startDateCaption == nil)
     }
 
     // 6
@@ -132,30 +141,36 @@ struct StartDateTests {
     }
 
     // 8
-    @Test func failedRefreshLeavesCaptionAndReconciledDateAlone() async {
+    @Test func failedRefreshDropsTheCaptionButKeepsResults() async {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Empty state: no tokens, so the refresh stops before fetching.
         let empty = makeModel()
-        empty.settings.startDate = otherDate
-        let emptyCaption = empty.startDateCaption
         await empty.refresh()
+        #expect(empty.startDateCaption == nil)
         #expect(empty.reconciledStartDate == nil)
-        #expect(empty.reconciliation == nil)
-        #expect(empty.startDateCaption == emptyCaption)
         #expect(empty.statusMessage != nil)
 
-        // Results already on screen: the caption keeps the date they came from.
+        // Results on screen: they stay, the caption goes.
         let loaded = makeModel()
         loaded.installEdgeFixtures()
-        let reconciledDate = loaded.reconciledStartDate
-        let loadedCaption = loaded.startDateCaption
-        loaded.settings.startDate = otherDate
+        #expect(loaded.startDateCaption != nil)
         await loaded.refresh()
-        #expect(loaded.reconciledStartDate == reconciledDate)
-        #expect(loaded.startDateCaption == loadedCaption)
-        #expect(loaded.startDateCaption == "Reconciled from \(formatted(monthStart))")
+        #expect(loaded.reconciliation != nil)
+        #expect(loaded.reconciledStartDate == nil)
+        #expect(loaded.startDateCaption == nil)
         #expect(loaded.statusMessage != nil)
+    }
+
+    @Test func captionReturnsAfterTheNextSuccessfulRefresh() async {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel()
+        model.installEdgeFixtures()
+        await model.refresh()
+        #expect(model.startDateCaption == nil)
+
+        model.installEdgeFixtures()
+        #expect(model.startDateCaption == "Reconciled from \(formatted(monthStart))")
     }
 
     // 9

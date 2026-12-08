@@ -148,6 +148,7 @@ private struct SplitCandidateRow: View {
     }
 }
 
+#if DEBUG
 #Preview("Split picker · Tie") {
     let model = ReconcileViewModel.fixturePreview()
     SplitPickerView(model: model, depositID: "d24d7cf8-08dd-5091-9498-793708427e2d")
@@ -158,3 +159,4 @@ private struct SplitCandidateRow: View {
     SplitPickerView(model: model, depositID: "b7dccf1f-8d90-5c28-92a9-8491526f6263")
         .environment(\.dynamicTypeSize, .accessibility5)
 }
+#endif

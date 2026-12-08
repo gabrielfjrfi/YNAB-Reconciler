@@ -58,19 +58,25 @@ struct ReconcileView: View {
                     }
                     } else {
                         VStack(spacing: 8) {
-                            Text("Ready to reconcile")
-                                .font(.title2)
-                                .fontWeight(.semibold)
+                            VStack(spacing: 2) {
+                                Text("Ready to reconcile")
+                                    .font(.title2)
+                                    .fontWeight(.semibold)
+                                Text(model.readyCardDateLine)
+                            }
                             Text("Add credentials in Settings, then pull down to refresh.")
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
+                                .padding(.top, 8)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical)
                     }
                 }
-                Section {
-                    StartDateCaption(text: model.startDateCaption)
+                if let caption = model.startDateCaption {
+                    Section {
+                        StartDateCaption(text: caption)
+                    }
                 }
             }
             .appListSurface()
@@ -848,6 +854,7 @@ private struct ActionRowLabel: View {
     }
 }
 
+#if DEBUG
 #Preview("Reconcile · Light") {
     ReconcileView(model: .fixturePreview())
         .preferredColorScheme(.light)
@@ -862,3 +869,4 @@ private struct ActionRowLabel: View {
     ReconcileView(model: .fixturePreview())
         .environment(\.dynamicTypeSize, .accessibility5)
 }
+#endif

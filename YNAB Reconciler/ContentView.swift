@@ -45,6 +45,8 @@ struct ContentView: View {
     }
 }
 
+#if DEBUG
 #Preview("Fixture app") {
     ContentView(model: .fixturePreview())
 }
+#endif

@@ -36,6 +36,8 @@ Follow these whenever you implement a plan.
 6. **Verify before reporting.** All of these are required.
    - **Build** the `YNAB Reconciler` scheme for an iPhone simulator. Read the
      build log and list every warning in files you changed, or "none".
+   - **Release build:** also build the `YNAB Reconciler` scheme with the
+     Release configuration for an iPhone simulator. It must succeed.
    - **Engine tests:** `swift test --package-path TransactionKit`. All pass.
    - **App tests:** run the `YNAB ReconcilerTests` target. All pass. If the
      plan changes app logic (view models, formatting, rules), add or update
@@ -74,6 +76,7 @@ Anything done differently from the plan, and why. "None" if none.
 
 ## Verification
 - Build: succeeded / failed on <simulator>. Warnings in changed files: none / list.
+- Release build: succeeded / failed.
 - Engine tests: N passed, N failed (name any failures).
 - App tests: N passed, N failed (name any failures; list tests added).
 - Simulator checks (<simulator name>):
