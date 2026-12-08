@@ -82,7 +82,15 @@ first incomplete step. Network errors show the existing messages for
 - Keep the raw ID text fields in **Debug builds only**, inside the existing
   Developer group from 005.
 
-### 4. View model — `ReconcileViewModel.swift`
+### 4. Ready card hint — `ReconcileView.swift`
+
+The third line of the "Ready to reconcile" card ("Add credentials in
+Settings, then pull down to refresh.") reads oddly once setup is done. With
+setup complete it becomes "Pull down to refresh." Setup incomplete can no
+longer reach this screen outside fixture launches, which keep the current
+text.
+
+### 5. View model — `ReconcileViewModel.swift`
 
 - `var needsSetup: Bool` (the condition in §2).
 - Methods the setup and Settings pickers call; keep networking in them
@@ -108,6 +116,7 @@ first incomplete step. Network errors show the existing messages for
 5. Finishing setup lands on Reconcile and starts a refresh.
 6. Settings shows names, not IDs, and "Run setup again" reopens the flow.
 7. `-FixtureData` launches go straight to the tabs as before.
+8. After setup, the Ready card's last line reads "Pull down to refresh."
 
 ## Tests
 
