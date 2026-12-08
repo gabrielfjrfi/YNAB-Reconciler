@@ -129,30 +129,27 @@ struct SettingsView: View {
                         }
                     }
 
-                Section {
-                    if !model.isSampleMode {
+                // Sample mode's start date is fixed to its data (plan 008), so it has no section here.
+                if !model.isSampleMode {
+                    Section {
                         pickerRow("YNAB plan", kind: .ynabPlan)
                         pickerRow("YNAB account", kind: .ynabAccount)
                         pickerRow("Up account", kind: .upAccount)
-                    }
-                    DatePicker(
-                        "Start date",
-                        selection: $model.settings.startDate,
-                        displayedComponents: .date
-                    )
-                    .accessibilityLabel("Start date")
-                    if model.isStartDateCustom {
-                        Button("Use 1st of this month") {
-                            model.useAutomaticStartDate()
+                        DatePicker(
+                            "Start date",
+                            selection: $model.settings.startDate,
+                            displayedComponents: .date
+                        )
+                        .accessibilityLabel("Start date")
+                        if model.isStartDateCustom {
+                            Button("Use 1st of this month") {
+                                model.useAutomaticStartDate()
+                            }
                         }
-                    }
-                    if !model.isSampleMode {
                         Button("Run setup again", action: runSetup)
-                    }
-                } header: {
-                    Text(model.isSampleMode ? "Dates" : "Accounts")
-                } footer: {
-                    if !model.isSampleMode {
+                    } header: {
+                        Text("Accounts")
+                    } footer: {
                         Text("Plan and account IDs are not secret and are stored in app settings.")
                     }
                 }

@@ -140,7 +140,7 @@ struct RowDetailView: View {
                 Section("Transaction") {
                 LabeledContent("Date", value: row.date.description)
                 LabeledContent("Amount") {
-                    Text(verbatim: "$\(Money(cents: row.balanceEffectCents).formatted)")
+                    Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                 }
             }
 

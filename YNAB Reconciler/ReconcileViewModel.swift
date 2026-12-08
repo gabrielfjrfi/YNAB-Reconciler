@@ -66,9 +66,10 @@ struct AccountBalances: Equatable, Sendable {
 }
 
 extension Money {
-    /// The amount as the app writes it everywhere: `$` followed by the engine's formatting.
+    /// The amount as the app writes it everywhere: the sign, then `$`, then the engine's
+    /// formatting of the magnitude ("-$320.50", "$320.50").
     var dollars: String {
-        "$\(formatted)"
+        "\(cents < 0 ? "-" : "")$\(Money(cents: abs(cents)).formatted)"
     }
 }
 
@@ -165,6 +166,11 @@ struct SendReview: Identifiable, Equatable {
     let outstandingAfterCents: Int
     let payloadJSON: String
     let prepared: PreparedSend
+
+    /// The review list's header: "1 transaction", "2 transactions".
+    var countLabel: String {
+        "\(rows.count) \(rows.count == 1 ? "transaction" : "transactions")"
+    }
 }
 
 enum YNABSignInState: Equatable {
@@ -1136,7 +1142,8 @@ final class ReconcileViewModel {
         up: [UpTransaction],
         ynab: [YNABTransaction],
         categories: [YNABCategoryGroup],
-        payees: [String]
+        payees: [String],
+        partnerHandles: String = "$partner_handle"
     ) {
         upTransactions = up
         ynabTransactions = ynab
@@ -1144,7 +1151,7 @@ final class ReconcileViewModel {
         self.payees = payees
         settings.ynabPlanID = "fixture-plan"
         settings.ynabAccountID = "fixture-account"
-        settings.partnerHandles = "$partner_handle"
+        settings.partnerHandles = partnerHandles
         reconciledStartDate = settings.startDate
         reconcile()
     }

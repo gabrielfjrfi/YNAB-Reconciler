@@ -517,7 +517,7 @@ private struct BalanceValueView: View {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(verbatim: "$\(Money(cents: cents).formatted)")
+            Text(verbatim: Money(cents: cents).dollars)
                 .font(emphasized ? .headline : .body)
                 .fontWeight(emphasized ? .semibold : .regular)
         }
@@ -579,7 +579,7 @@ private struct SentHistorySection: View {
 
     private var summary: String {
         let noun = group.rows.count == 1 ? "transaction" : "transactions"
-        return "\(group.rows.count) \(noun) · $\(Money(cents: group.subtotalCents).formatted)"
+        return "\(group.rows.count) \(noun) · \(Money(cents: group.subtotalCents).dollars)"
     }
 }
 
@@ -595,7 +595,7 @@ private struct SentHistoryRow: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
                 Spacer()
-                Text(verbatim: "$\(Money(cents: row.balanceEffectCents).formatted)")
+                Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.86))
             }
@@ -658,11 +658,11 @@ private struct ActionGroupHeader: View {
                 Text("\(count)")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(verbatim: "$\(Money(cents: subtotalCents).formatted)")
+                Text(verbatim: Money(cents: subtotalCents).dollars)
             }
             VStack(alignment: .leading) {
                 Text("\(title) · \(count)")
-                Text(verbatim: "$\(Money(cents: subtotalCents).formatted)")
+                Text(verbatim: Money(cents: subtotalCents).dollars)
                     .foregroundStyle(.secondary)
             }
         }
@@ -846,7 +846,7 @@ private struct ActionRowLabel: View {
                     .multilineTextAlignment(.leading)
                     .layoutPriority(1)
                 Spacer()
-                Text(verbatim: "$\(Money(cents: row.balanceEffectCents).formatted)")
+                Text(verbatim: Money(cents: row.balanceEffectCents).dollars)
                     .font(.body.monospacedDigit())
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -883,7 +883,7 @@ private struct ActionRowLabel: View {
         .accessibilityLabel(
             "\(row.title), \(row.detail), \(row.date.description)"
         )
-        .accessibilityValue("$\(Money(cents: row.balanceEffectCents).formatted)")
+        .accessibilityValue(Money(cents: row.balanceEffectCents).dollars)
     }
 }
 

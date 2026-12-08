@@ -15,7 +15,7 @@ struct ReviewSheet: View {
                         ReviewTransactionRow(row: row)
                     }
                 } header: {
-                    Text("\(review.rows.count) transactions")
+                    Text(review.countLabel)
                 }
 
                 if model.settings.dryRun {
@@ -74,12 +74,12 @@ private struct ReviewTransactionRow: View {
             HStack(alignment: .firstTextBaseline) {
                 ReviewRowDescription(payee: row.payee, category: row.category, date: row.date)
                 Spacer()
-                Text(verbatim: "$\(Money(cents: row.cents).formatted)")
+                Text(verbatim: Money(cents: row.cents).dollars)
                     .font(.body.monospacedDigit())
             }
             VStack(alignment: .leading, spacing: 4) {
                 ReviewRowDescription(payee: row.payee, category: row.category, date: row.date)
-                Text(verbatim: "$\(Money(cents: row.cents).formatted)")
+                Text(verbatim: Money(cents: row.cents).dollars)
                     .font(.body.monospacedDigit())
             }
         }
@@ -87,7 +87,7 @@ private struct ReviewTransactionRow: View {
         .accessibilityLabel(
             "\(row.date.description), \(row.payee), \(row.category)"
         )
-        .accessibilityValue("$\(Money(cents: row.cents).formatted)")
+        .accessibilityValue(Money(cents: row.cents).dollars)
     }
 }
 
@@ -185,7 +185,7 @@ private struct ReviewTotal: View {
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.7))
                     Spacer()
-                    Text(verbatim: "$\(Money(cents: cents).formatted)")
+                    Text(verbatim: Money(cents: cents).dollars)
                         .font(.headline.monospacedDigit())
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -196,7 +196,7 @@ private struct ReviewTotal: View {
                     Text(title)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.7))
-                    Text(verbatim: "$\(Money(cents: cents).formatted)")
+                    Text(verbatim: Money(cents: cents).dollars)
                         .font(.headline.monospacedDigit())
                         .foregroundStyle(.white)
                         .lineLimit(1)

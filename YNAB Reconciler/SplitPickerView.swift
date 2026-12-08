@@ -92,7 +92,7 @@ struct SplitPickerView: View {
         let title = model.transaction(upID: candidate.purchaseID)?.description ?? "Purchase"
         let selected = block.chosenPurchaseID == candidate.purchaseID ? ", selected" : ""
         let reasons = candidate.reasons.formatted(.list(type: .and))
-        return "\(title), score \(candidate.score), your share $\(Money(cents: candidate.yourShareCents).formatted)\(selected), \(reasons)"
+        return "\(title), score \(candidate.score), your share \(Money(cents: candidate.yourShareCents).dollars)\(selected), \(reasons)"
     }
 }
 
@@ -103,11 +103,11 @@ private struct SplitSummarySection: View {
     var body: some View {
         Section {
             LabeledContent("Repayment") {
-                Text(verbatim: "$\(Money(cents: block.depositCents).formatted)")
+                Text(verbatim: Money(cents: block.depositCents).dollars)
             }
             if let share = block.yourShareCents {
                 LabeledContent("Your share") {
-                    Text(verbatim: "$\(Money(cents: share).formatted)")
+                    Text(verbatim: Money(cents: share).dollars)
                 }
             } else {
                 Label("No purchase is selected", systemImage: "exclamationmark.circle")
@@ -134,7 +134,7 @@ private struct SplitCandidateRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Text(verbatim: "Your share $\(Money(cents: candidate.yourShareCents).formatted)")
+            Text(verbatim: "Your share \(Money(cents: candidate.yourShareCents).dollars)")
                 .font(.subheadline)
             Text(candidate.reasons.formatted(.list(type: .and)))
                 .font(.caption)

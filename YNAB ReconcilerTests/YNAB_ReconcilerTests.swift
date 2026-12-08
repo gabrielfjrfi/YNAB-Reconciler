@@ -801,3 +801,123 @@ struct SampleModeTests {
         #expect(after.subtracting(before).isEmpty)
     }
 }
+
+/// Sample files that read like real data, and the review and amount wording (plan 008).
+@MainActor
+struct SampleDataPolishTests {
+    /// Same format as the caption, so the tests don't depend on the simulator's locale.
+    private func formatted(_ date: Date) -> String {
+        date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    /// Gives the first `count` sendable rows a category, which also selects them.
+    private func selectRows(_ count: Int, in model: ReconcileViewModel) throws {
+        let rows = model.actionGroups.flatMap(\.rows).filter(\.isSendable)
+        try #require(rows.count >= count)
+        let category = try #require(model.categories.flatMap(\.categories).first)
+        for row in rows.prefix(count) {
+            model.setCategory(category, for: row)
+        }
+        #expect(model.selectedSendCount == count)
+    }
+
+    @Test func sampleFilesReconcileLikeTheEdgeFixtures() throws {
+        let sample = ReconcileViewModel.sampleMode()
+        let edge = ReconcileViewModel.sampleMode()
+        try edge.installEdgeFixtures()
+
+        let sampleResult = try #require(sample.reconciliation)
+        let edgeResult = try #require(edge.reconciliation)
+        #expect(sampleResult.totals == edgeResult.totals)
+        #expect(sample.actionGroups.map(\.id) == edge.actionGroups.map(\.id))
+        #expect(sample.actionGroups.map(\.rows.count) == edge.actionGroups.map(\.rows.count))
+
+        let samplePicks = Dictionary(uniqueKeysWithValues: sampleResult.shareBlocks.map { ($0.depositID, $0.chosenPurchaseID) })
+        let edgePicks = Dictionary(uniqueKeysWithValues: edgeResult.shareBlocks.map { ($0.depositID, $0.chosenPurchaseID) })
+        #expect(!samplePicks.isEmpty)
+        #expect(samplePicks == edgePicks)
+    }
+
+    @Test func sampleFilesHaveNoPlaceholderNames() throws {
+        for name in ["sample_up", "sample_ynab"] {
+            let url = try #require(Bundle.main.url(forResource: name, withExtension: "json"))
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for placeholder in ["Merchant", "Payee ", "Category 0", "partner_handle"] {
+                #expect(!text.contains(placeholder), "\(name).json contains \(placeholder)")
+            }
+        }
+    }
+
+    @Test func sampleModeStartsOnTheFirstOfTheSampleMonth() throws {
+        let model = ReconcileViewModel.sampleMode()
+        let october = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 1)))
+        #expect(Calendar.current.isDate(model.settings.startDate, inSameDayAs: october))
+        #expect(model.startDateCaption == "Reconciled from \(formatted(october))")
+        #expect(model.settings.partnerHandles == "Sam Taylor")
+    }
+
+    @Test func realModelDefaultStartDateIsUnaffected() {
+        _ = ReconcileViewModel.sampleMode()
+        let suiteName = "YNABReconcilerTests-\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let model = ReconcileViewModel(
+            defaults: UserDefaults(suiteName: suiteName)!,
+            credentials: NoCredentialStore(),
+            pushedLogStorage: MemoryPushedLogStorage()
+        )
+        #expect(Calendar.current.isDate(model.settings.startDate, inSameDayAs: ReconcileSettings.defaults().startDate))
+        #expect(!model.isStartDateCustom)
+    }
+
+    @Test func sampleCategoryPickerShowsTheEverydayGroup() {
+        let model = ReconcileViewModel.sampleMode()
+        #expect(model.categories.map(\.name) == ["Everyday"])
+        let categories = model.categories.flatMap(\.categories)
+        #expect(categories.map(\.name) == ["Everyday spending", "Groceries", "Eating out", "Transport", "Bills", "Fun"])
+        #expect(Array(categories.map(\.id).dropFirst()) == [
+            "sample-groceries", "sample-eating-out", "sample-transport", "sample-bills", "sample-fun"
+        ])
+    }
+
+    @Test func edgeFixturesKeepTheirCategoryGroupAndPartner() throws {
+        let model = ReconcileViewModel.sampleMode()
+        try model.installEdgeFixtures()
+        #expect(model.categories.map(\.name) == ["Fixture categories"])
+        #expect(model.settings.partnerHandles == "$partner_handle")
+    }
+
+    @Test func fixtureDataRefreshStillInstallsTheEdgeFixtures() async {
+        let model = ReconcileViewModel.fixtureLaunch(refreshFails: false)
+        let startDate = model.settings.startDate
+        await model.refresh()
+        #expect(model.categories.map(\.name) == ["Fixture categories"])
+        #expect(model.settings.partnerHandles == "$partner_handle")
+        #expect(model.actionGroups.flatMap(\.rows).contains { $0.title.hasPrefix("Merchant") })
+        #expect(model.settings.startDate == startDate)
+    }
+
+    @Test func reviewCountSaysTransactionForOneRow() throws {
+        let one = ReconcileViewModel.sampleMode()
+        try selectRows(1, in: one)
+        one.prepareReview()
+        #expect(one.review?.countLabel == "1 transaction")
+
+        let two = ReconcileViewModel.sampleMode()
+        try selectRows(2, in: two)
+        two.prepareReview()
+        #expect(two.review?.countLabel == "2 transactions")
+    }
+
+    @Test func dollarsPutsTheSignBeforeTheDollarSign() {
+        #expect(Money(cents: -32050).dollars == "-$320.50")
+        #expect(Money(cents: 32050).dollars == "$320.50")
+        #expect(Money(cents: 0).dollars == "$0.00")
+    }
+
+    /// The real model needs a credential store; this one is always empty.
+    private struct NoCredentialStore: CredentialStore {
+        func save(_ value: String, for credential: Credential) throws {}
+        func value(for credential: Credential) throws -> String? { nil }
+        func remove(_ credential: Credential) throws {}
+    }
+}

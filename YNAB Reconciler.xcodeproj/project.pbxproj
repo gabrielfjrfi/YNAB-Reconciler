@@ -13,6 +13,16 @@
 		87AA59663065D4630053C333 /* TransactionKit in Frameworks */ = {isa = PBXBuildFile; productRef = 87AA59683065D4630053C333 /* TransactionKit */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		87D971F130C80C4D00B49CA4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000100000000;
+			remoteInfo = "YNAB Reconciler";
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* YNAB Reconciler.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "YNAB Reconciler.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		8740B69C30A5A762007AF658 /* AGENTS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = AGENTS.md; sourceTree = "<group>"; };
@@ -131,6 +141,9 @@
 			);
 			buildRules = (
 			);
+			dependencies = (
+				87C7DEFC30A645910073E008 /* PBXTargetDependency */,
+			);
 			fileSystemSynchronizedGroups = (
 				87C7DEF630A645910073E008 /* YNAB ReconcilerTests */,
 			);
@@ -209,6 +222,14 @@
 			);
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		87C7DEFC30A645910073E008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* YNAB Reconciler */;
+			targetProxy = 87D971F130C80C4D00B49CA4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		000000000000000011000000 /* Debug configuration for PBXProject "YNAB Reconciler" */ = {
