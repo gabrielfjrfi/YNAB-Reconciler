@@ -174,6 +174,47 @@ enum YNABSignInState: Equatable {
     case expired
 }
 
+/// The screens of the guided setup, in order.
+enum SetupStep: Int, CaseIterable, Comparable {
+    case welcome
+    case up
+    case ynab
+    case ynabPlan
+    case ynabAccount
+    case upAccount
+    case done
+
+    static func < (lhs: SetupStep, rhs: SetupStep) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+/// The three lists offered by setup and by Settings.
+enum AccountPickerKind: Equatable {
+    case ynabPlan
+    case ynabAccount
+    case upAccount
+}
+
+/// One row of a setup or Settings list.
+struct PickerOption: Identifiable, Equatable {
+    /// "All accounts" in the Up list.
+    static let allUpAccountsID = ""
+
+    let id: String
+    let name: String
+    let balanceCents: Int?
+    /// Up's `accountType`, used to preselect the single transactional account.
+    var upAccountType: String?
+}
+
+/// A setup or picker failure, worded for the person using the app.
+struct SetupError: Error, Equatable {
+    let message: String
+    /// False when retrying cannot help, such as a rejected Up token.
+    let isRetryable: Bool
+}
+
 enum RefreshProgress: Equatable {
     case connecting
     case fetchingUp(pages: Int, transactions: Int)
@@ -239,6 +280,11 @@ final class ReconcileViewModel {
         static let dryRun = "dryRun"
         static let lastRefresh = "lastRefresh"
         static let ynabTokenExpiresAt = "ynabTokenExpiresAt"
+        static let ynabPlanName = "ynabPlanName"
+        static let ynabAccountName = "ynabAccountName"
+        static let upAccountName = "upAccountName"
+        static let setupWelcomeDone = "setupWelcomeDone"
+        static let setupUpAccountChosen = "setupUpAccountChosen"
     }
 
     var reconciliation: Reconciliation?
@@ -265,6 +311,10 @@ final class ReconcileViewModel {
     private(set) var reconciledStartDate: Date?
     /// When the OAuth token stops working; nil for a personal access token.
     private(set) var ynabTokenExpiresAt: Date?
+    /// Display names for the selected plan and accounts; IDs stay in `settings`.
+    private(set) var ynabPlanName: String?
+    private(set) var ynabAccountName: String?
+    private(set) var upAccountName: String?
 
     /// The 1st of the month the model last applied automatically.
     private var automaticStartDate: Date
@@ -278,6 +328,8 @@ final class ReconcileViewModel {
     private let pushedLogStorage: any PushedLogStorage
     private let transport: any HTTPTransport
     private let authenticator: any YNABAuthenticating
+    private let makeUpClient: @Sendable (String) -> any UpClientProtocol
+    private let makeYNABClient: @Sendable (String) -> any YNABClientProtocol
     @ObservationIgnored private var refreshTask: Task<RefreshOutput, Error>?
     @ObservationIgnored private var refreshID: UUID?
 
@@ -287,6 +339,8 @@ final class ReconcileViewModel {
         pushedLogStorage: (any PushedLogStorage)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
         authenticator: (any YNABAuthenticating)? = nil,
+        makeUpClient: (@Sendable (String) -> any UpClientProtocol)? = nil,
+        makeYNABClient: (@Sendable (String) -> any YNABClientProtocol)? = nil,
         fixtureRefresh: (@MainActor () -> Void)? = nil
     ) {
         self.defaults = defaults
@@ -295,6 +349,13 @@ final class ReconcileViewModel {
         self.fixtureRefresh = fixtureRefresh
         self.transport = transport
         self.authenticator = authenticator ?? YNABAuthenticator()
+        // Setup and the Settings pickers use these; refresh and send build their own clients.
+        self.makeUpClient = makeUpClient ?? { token in
+            UpClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
+        }
+        self.makeYNABClient = makeYNABClient ?? { token in
+            YNABClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
+        }
         self.pushedLogStorage = pushedLogStorage ?? ((try? DiskPushedLogStorage()) ?? MemoryPushedLogStorage())
         // The start date is per-session; drop any value saved by older versions.
         defaults.removeObject(forKey: DefaultsKey.startDate)
@@ -303,6 +364,9 @@ final class ReconcileViewModel {
         automaticStartDate = loaded.startDate
         lastRefreshDate = defaults.object(forKey: DefaultsKey.lastRefresh) as? Date
         ynabTokenExpiresAt = defaults.object(forKey: DefaultsKey.ynabTokenExpiresAt) as? Date
+        ynabPlanName = defaults.string(forKey: DefaultsKey.ynabPlanName)
+        ynabAccountName = defaults.string(forKey: DefaultsKey.ynabAccountName)
+        upAccountName = defaults.string(forKey: DefaultsKey.upAccountName)
         loadTokens()
         loadPushedLog()
     }
@@ -465,6 +529,231 @@ final class ReconcileViewModel {
         setYNABTokenExpiry(.distantPast)
     }
 
+    // MARK: Guided setup
+
+    /// True without an Up token, without any YNAB token, or without a YNAB plan or account.
+    /// An expired YNAB session does not count: the sign-in prompt from plan 005 covers it.
+    var needsSetup: Bool {
+        upToken.isEmpty
+            || ynabSignInState == .signedOut
+            || settings.ynabPlanID.isEmpty
+            || settings.ynabAccountID.isEmpty
+    }
+
+    /// The first step whose result is not saved yet.
+    var setupResumeStep: SetupStep {
+        if upToken.isEmpty {
+            return defaults.bool(forKey: DefaultsKey.setupWelcomeDone) ? .up : .welcome
+        }
+        if !isSignedInToYNAB { return .ynab }
+        if settings.ynabPlanID.isEmpty { return .ynabPlan }
+        if settings.ynabAccountID.isEmpty { return .ynabAccount }
+        if !defaults.bool(forKey: DefaultsKey.setupUpAccountChosen) { return .upAccount }
+        return .done
+    }
+
+    /// Whether launch opens setup: when `needsSetup`, or when a setup that was started has
+    /// not reached the Up account step, so quitting there still resumes there. People who
+    /// entered IDs before guided setup existed never started it and go straight to the tabs.
+    var showsSetupAtLaunch: Bool {
+        needsSetup
+            || (defaults.bool(forKey: DefaultsKey.setupWelcomeDone)
+                && !defaults.bool(forKey: DefaultsKey.setupUpAccountChosen))
+    }
+
+    func completeSetupWelcome() {
+        defaults.set(true, forKey: DefaultsKey.setupWelcomeDone)
+    }
+
+    /// Checks the token with Up and stores it in the Keychain only if Up accepts it.
+    func verifyAndSaveUpToken(_ token: String) async throws(SetupError) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SetupError(message: Self.upTokenRejectedMessage, isRetryable: false)
+        }
+        do {
+            try await makeUpClient(trimmed).ping()
+        } catch NetworkError.invalidToken {
+            throw SetupError(message: Self.upTokenRejectedMessage, isRetryable: false)
+        } catch {
+            throw Self.setupError(for: error)
+        }
+        do {
+            try credentials.save(trimmed, for: .upToken)
+        } catch {
+            throw SetupError(message: "Credentials could not be saved securely.", isRetryable: true)
+        }
+        upToken = trimmed
+    }
+
+    static let upTokenRejectedMessage = "Up didn't accept that token."
+
+    /// The rows for a list. Plans are most recently modified first; the Up list starts
+    /// with "All accounts".
+    func pickerOptions(for kind: AccountPickerKind) async throws(SetupError) -> [PickerOption] {
+        switch kind {
+        case .ynabPlan:
+            let plans = try await ynabRequest { try await $0.fetchPlans() }
+            return plans
+                .sorted { ($0.lastModifiedOn ?? .distantPast) > ($1.lastModifiedOn ?? .distantPast) }
+                .map { PickerOption(id: $0.id, name: $0.name, balanceCents: nil) }
+        case .ynabAccount:
+            let planID = settings.ynabPlanID
+            guard !planID.isEmpty else {
+                throw SetupError(message: "Choose a YNAB plan first.", isRetryable: false)
+            }
+            let accounts = try await ynabRequest { try await $0.fetchAccounts(planID: planID) }
+            return accounts.map { PickerOption(id: $0.id, name: $0.name, balanceCents: $0.balanceCents) }
+        case .upAccount:
+            guard !upToken.isEmpty else {
+                throw SetupError(message: "Add your Up API token in Settings before refreshing.", isRetryable: false)
+            }
+            let accounts: [UpAccountSummary]
+            do {
+                accounts = try await makeUpClient(upToken).fetchAccounts()
+            } catch {
+                throw Self.setupError(for: error)
+            }
+            return [PickerOption(id: PickerOption.allUpAccountsID, name: "All accounts", balanceCents: nil)]
+                + accounts.map {
+                    PickerOption(
+                        id: $0.id,
+                        name: $0.displayName,
+                        balanceCents: $0.balanceCents,
+                        upAccountType: $0.accountType
+                    )
+                }
+        }
+    }
+
+    /// The saved choice if it is still in the list; otherwise the only sensible choice, if any.
+    func preselectedOptionID(for kind: AccountPickerKind, in options: [PickerOption]) -> String? {
+        if let current = selectedOptionID(for: kind), options.contains(where: { $0.id == current }) {
+            return current
+        }
+        return Self.singleOptionID(for: kind, in: options)
+    }
+
+    /// The YNAB plan when there is exactly one, or the Up account when exactly one is
+    /// `TRANSACTIONAL`. YNAB accounts are never preselected.
+    static func singleOptionID(for kind: AccountPickerKind, in options: [PickerOption]) -> String? {
+        switch kind {
+        case .ynabPlan:
+            return options.count == 1 ? options[0].id : nil
+        case .ynabAccount:
+            return nil
+        case .upAccount:
+            let transactional = options.filter { $0.upAccountType == "TRANSACTIONAL" }
+            return transactional.count == 1 ? transactional[0].id : nil
+        }
+    }
+
+    /// The ID saved for a list, or nil when nothing has been chosen. The Up list's
+    /// "All accounts" counts as chosen once setup or Settings has picked it.
+    func selectedOptionID(for kind: AccountPickerKind) -> String? {
+        switch kind {
+        case .ynabPlan:
+            return settings.ynabPlanID.isEmpty ? nil : settings.ynabPlanID
+        case .ynabAccount:
+            return settings.ynabAccountID.isEmpty ? nil : settings.ynabAccountID
+        case .upAccount:
+            if !settings.upAccountID.isEmpty { return settings.upAccountID }
+            return defaults.bool(forKey: DefaultsKey.setupUpAccountChosen) ? PickerOption.allUpAccountsID : nil
+        }
+    }
+
+    /// Saves a choice and its display name straight away. A different plan clears the
+    /// YNAB account, which belongs to the old plan.
+    func select(_ option: PickerOption, for kind: AccountPickerKind) {
+        switch kind {
+        case .ynabPlan:
+            if option.id != settings.ynabPlanID {
+                settings.ynabAccountID = ""
+                accountSettings.ynabAccountID = nil
+                setName(nil, key: DefaultsKey.ynabAccountName)
+            }
+            settings.ynabPlanID = option.id
+            accountSettings.ynabPlanID = option.id
+            setName(option.name, key: DefaultsKey.ynabPlanName)
+        case .ynabAccount:
+            settings.ynabAccountID = option.id
+            accountSettings.ynabAccountID = option.id
+            setName(option.name, key: DefaultsKey.ynabAccountName)
+        case .upAccount:
+            let isAll = option.id == PickerOption.allUpAccountsID
+            settings.upAccountID = option.id
+            accountSettings.upAccountID = isAll ? nil : option.id
+            setName(isAll ? nil : option.name, key: DefaultsKey.upAccountName)
+            defaults.set(true, forKey: DefaultsKey.setupUpAccountChosen)
+        }
+    }
+
+    /// What Settings shows for a list: the saved name, "Selected" for an ID with no
+    /// name, and never the raw ID.
+    func selectionDisplayName(for kind: AccountPickerKind) -> String {
+        switch kind {
+        case .ynabPlan:
+            guard !settings.ynabPlanID.isEmpty else { return "Not selected" }
+            return ynabPlanName ?? "Selected"
+        case .ynabAccount:
+            guard !settings.ynabAccountID.isEmpty else { return "Not selected" }
+            return ynabAccountName ?? "Selected"
+        case .upAccount:
+            guard !settings.upAccountID.isEmpty else { return "All accounts" }
+            return upAccountName ?? "Selected"
+        }
+    }
+
+    private func setName(_ name: String?, key: String) {
+        switch key {
+        case DefaultsKey.ynabPlanName: ynabPlanName = name
+        case DefaultsKey.ynabAccountName: ynabAccountName = name
+        default: upAccountName = name
+        }
+        if let name {
+            defaults.set(name, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// Runs a YNAB list request. A rejected token expires the session, as in refresh.
+    private func ynabRequest<T>(
+        _ operation: (any YNABClientProtocol) async throws -> T
+    ) async throws(SetupError) -> T {
+        guard isSignedInToYNAB else {
+            throw SetupError(message: Self.signInRequiredMessage, isRetryable: false)
+        }
+        do {
+            return try await operation(makeYNABClient(ynabToken))
+        } catch NetworkError.invalidToken {
+            markYNABSessionExpired()
+            throw SetupError(message: Self.signInRequiredMessage, isRetryable: false)
+        } catch {
+            throw Self.setupError(for: error)
+        }
+    }
+
+    /// The refresh messages for each `NetworkError`, reused by setup.
+    private static func setupError(for error: Error) -> SetupError {
+        let message: String
+        switch error as? NetworkError {
+        case .timedOut:
+            message = "A request timed out after 30 seconds. Check your connection and try again."
+        case .paginationLoop:
+            message = "Up returned a repeated pagination link. Refresh stopped to prevent an infinite loop."
+        case .invalidToken:
+            message = "An API token is invalid or has been revoked. Check Settings."
+        case .wrongPlanOrAccount:
+            message = "The YNAB plan or account could not be found. Check Settings."
+        case .rateLimited:
+            message = "The service is rate limited. Try refreshing later."
+        default:
+            message = "Something went wrong. Try again in a moment."
+        }
+        return SetupError(message: message, isRetryable: true)
+    }
+
     func useAutomaticStartDate() {
         let monthStart = ReconcileSettings.defaults().startDate
         automaticStartDate = monthStart
@@ -593,6 +882,16 @@ final class ReconcileViewModel {
                 try credentials.remove(.ynabToken)
             } else {
                 try credentials.save(ynabToken, for: .ynabToken)
+            }
+            // A raw ID typed in the Debug fields no longer matches its saved name.
+            if settings.ynabPlanID != (accountSettings.ynabPlanID ?? "") {
+                setName(nil, key: DefaultsKey.ynabPlanName)
+            }
+            if settings.ynabAccountID != (accountSettings.ynabAccountID ?? "") {
+                setName(nil, key: DefaultsKey.ynabAccountName)
+            }
+            if settings.upAccountID != (accountSettings.upAccountID ?? "") {
+                setName(nil, key: DefaultsKey.upAccountName)
             }
             accountSettings.ynabPlanID = settings.ynabPlanID.nilIfEmpty
             accountSettings.ynabAccountID = settings.ynabAccountID.nilIfEmpty

@@ -9,6 +9,24 @@ public protocol UpClientProtocol: Sendable {
         accountID: String?,
         progress: (@Sendable (UpFetchProgress) async -> Void)?
     ) async throws -> [UpTransaction]
+    func ping() async throws
+    func fetchAccounts() async throws -> [UpAccountSummary]
+}
+
+/// An Up account as offered in the setup pickers.
+public struct UpAccountSummary: Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+    /// `TRANSACTIONAL`, `SAVER` or `HOME_LOAN`.
+    public let accountType: String
+    public let balanceCents: Int
+
+    public init(id: String, displayName: String, accountType: String, balanceCents: Int) {
+        self.id = id
+        self.displayName = displayName
+        self.accountType = accountType
+        self.balanceCents = balanceCents
+    }
 }
 
 public struct UpFetchProgress: Equatable, Sendable {
@@ -117,6 +135,48 @@ public struct UpClient: UpClientProtocol, Sendable {
         return transactions
     }
 
+    /// Validates the token. Not cached.
+    public func ping() async throws {
+        _ = try await httpClient.execute(
+            .authenticated(url: baseURL.appending(path: "util/ping"), token: token)
+        )
+    }
+
+    /// Every account, following `links.next`. Not cached.
+    public func fetchAccounts() async throws -> [UpAccountSummary] {
+        var nextURL = baseURL.appending(path: "accounts")
+        var accounts: [UpAccountSummary] = []
+        var seen: Set<String> = []
+        var visitedPageURLs: Set<URL> = []
+        while true {
+            try Task.checkCancellation()
+            guard visitedPageURLs.insert(nextURL).inserted else {
+                throw NetworkError.paginationLoop
+            }
+            let data = try await httpClient.execute(.authenticated(url: nextURL, token: token))
+            let page: AccountSummaryPage
+            do {
+                page = try JSONDecoder().decode(AccountSummaryPage.self, from: data)
+            } catch {
+                throw NetworkError.decodingFailure
+            }
+            for account in page.data where seen.insert(account.id).inserted {
+                accounts.append(UpAccountSummary(
+                    id: account.id,
+                    displayName: account.attributes.displayName,
+                    accountType: account.attributes.accountType,
+                    balanceCents: account.attributes.balance.valueInBaseUnits
+                ))
+            }
+            guard let next = page.links?.next else { break }
+            guard let url = URL(string: next, relativeTo: nextURL)?.absoluteURL else {
+                throw NetworkError.invalidURL
+            }
+            nextURL = url
+        }
+        return accounts
+    }
+
     public static func sinceTimestamp(for date: LocalDate, in timeZone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -155,6 +215,22 @@ public struct UpClient: UpClientProtocol, Sendable {
 
         struct Balance: Decodable {
             let valueInBaseUnits: Int
+        }
+    }
+
+    private struct AccountSummaryPage: Decodable {
+        let data: [AccountSummary]
+        let links: Links?
+    }
+
+    private struct AccountSummary: Decodable {
+        let id: String
+        let attributes: Attributes
+
+        struct Attributes: Decodable {
+            let displayName: String
+            let accountType: String
+            let balance: Account.Balance
         }
     }
 

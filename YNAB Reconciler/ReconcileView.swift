@@ -72,7 +72,9 @@ struct ReconcileView: View {
                                     .fontWeight(.semibold)
                                 Text(model.readyCardDateLine)
                             }
-                            Text("Add credentials in Settings, then pull down to refresh.")
+                            Text(model.needsSetup
+                                ? "Add credentials in Settings, then pull down to refresh."
+                                : "Pull down to refresh.")
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.top, 8)

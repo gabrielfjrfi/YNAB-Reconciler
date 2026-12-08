@@ -9,20 +9,35 @@ struct ContentView: View {
 
     @State private var model: ReconcileViewModel
     @State private var selectedTab: AppTab = .reconcile
+    /// The step setup opens on, or nil while the tabs are shown. Decided at launch and by
+    /// "Run setup again", not re-read live: `needsSetup` turns false before the last steps.
+    @State private var setupStartStep: SetupStep?
+    /// Whether setup offers Close: only when reopened from Settings with setup complete.
+    /// Decided when it opens, so first-time setup never gains one part-way through.
+    @State private var setupIsClosable = false
 
     @MainActor
     init() {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-FixtureData") {
+            // Fixture launches never show setup.
             _model = State(initialValue: .fixtureLaunch(
                 refreshFails: arguments.contains("-FixtureRefreshFails"),
                 sessionExpired: arguments.contains("-FixtureSessionExpired")
             ))
             return
         }
+        if arguments.contains("-FakeSetupData") {
+            let model = ReconcileViewModel.fakeSetupLaunch(reset: arguments.contains("-ResetFakeSetup"))
+            _model = State(initialValue: model)
+            _setupStartStep = State(initialValue: model.showsSetupAtLaunch ? model.setupResumeStep : nil)
+            return
+        }
         #endif
-        _model = State(initialValue: ReconcileViewModel())
+        let model = ReconcileViewModel()
+        _model = State(initialValue: model)
+        _setupStartStep = State(initialValue: model.showsSetupAtLaunch ? model.setupResumeStep : nil)
     }
 
     @MainActor
@@ -31,14 +46,37 @@ struct ContentView: View {
     }
 
     var body: some View {
+        if let setupStartStep {
+            SetupView(
+                model: model,
+                startStep: setupStartStep,
+                onFinish: {
+                    self.setupStartStep = nil
+                    selectedTab = .reconcile
+                    Task { await model.refresh() }
+                },
+                onClose: setupIsClosable ? { self.setupStartStep = nil } : nil
+            )
+            .preferredColorScheme(.light)
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView(selection: $selectedTab) {
             Tab("Reconcile", systemImage: "checklist", value: .reconcile) {
                 ReconcileView(model: model)
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
-                SettingsView(model: model) {
-                    selectedTab = .reconcile
-                }
+                SettingsView(
+                    model: model,
+                    didSave: { selectedTab = .reconcile },
+                    runSetup: {
+                        setupIsClosable = !model.needsSetup
+                        setupStartStep = .welcome
+                    }
+                )
             }
         }
         .tint(AppTheme.accent)

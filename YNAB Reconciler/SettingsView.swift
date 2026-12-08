@@ -13,12 +13,26 @@ struct SettingsView: View {
 
     @Bindable var model: ReconcileViewModel
     let didSave: () -> Void
+    let runSetup: () -> Void
     @State private var showsClearLogWarning = false
     @FocusState private var focusedField: FocusedField?
 
-    init(model: ReconcileViewModel, didSave: @escaping () -> Void = {}) {
+    init(
+        model: ReconcileViewModel,
+        didSave: @escaping () -> Void = {},
+        runSetup: @escaping () -> Void = {}
+    ) {
         self.model = model
         self.didSave = didSave
+        self.runSetup = runSetup
+    }
+
+    private func pickerRow(_ title: String, kind: AccountPickerKind) -> some View {
+        NavigationLink {
+            AccountPickerScreen(model: model, kind: kind, title: title)
+        } label: {
+            LabeledContent(title, value: model.selectionDisplayName(for: kind))
+        }
     }
 
     @ViewBuilder
@@ -84,35 +98,38 @@ struct SettingsView: View {
                                     .accessibilityLabel("YNAB API token")
                                     .accessibilityHint("Stored only in the device Keychain")
                             }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("YNAB plan ID")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Enter YNAB plan ID", text: $model.settings.ynabPlanID)
+                                    .focused($focusedField, equals: .ynabPlanID)
+                                    .accessibilityLabel("YNAB plan ID")
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("YNAB account ID")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Enter YNAB account ID", text: $model.settings.ynabAccountID)
+                                    .focused($focusedField, equals: .ynabAccountID)
+                                    .accessibilityLabel("YNAB account ID")
+                            }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Up account ID (optional)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("Enter Up account ID", text: $model.settings.upAccountID)
+                                    .focused($focusedField, equals: .upAccountID)
+                                    .accessibilityLabel("Up account ID, optional")
+                            }
                         }
                         #endif
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("YNAB plan ID")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("Enter YNAB plan ID", text: $model.settings.ynabPlanID)
-                            .focused($focusedField, equals: .ynabPlanID)
-                            .accessibilityLabel("YNAB plan ID")
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("YNAB account ID")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("Enter YNAB account ID", text: $model.settings.ynabAccountID)
-                            .focused($focusedField, equals: .ynabAccountID)
-                            .accessibilityLabel("YNAB account ID")
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Up account ID (optional)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("Enter Up account ID", text: $model.settings.upAccountID)
-                            .focused($focusedField, equals: .upAccountID)
-                            .accessibilityLabel("Up account ID, optional")
-                    }
+                    pickerRow("YNAB plan", kind: .ynabPlan)
+                    pickerRow("YNAB account", kind: .ynabAccount)
+                    pickerRow("Up account", kind: .upAccount)
                     DatePicker(
                         "Start date",
                         selection: $model.settings.startDate,
@@ -124,6 +141,7 @@ struct SettingsView: View {
                             model.useAutomaticStartDate()
                         }
                     }
+                    Button("Run setup again", action: runSetup)
                 } header: {
                     Text("Accounts")
                 } footer: {

@@ -360,6 +360,83 @@ struct NetworkingTests {
         #expect(sent.httpBody == expectedBody)
     }
 
+    @Test("Up ping succeeds on 200 and maps 401 to invalidToken")
+    func upPing() async throws {
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: Data(#"{"meta":{"id":"x","statusEmoji":"⚡️"}}"#.utf8)) }
+        let client = UpClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://up.test")!)
+        try await client.ping()
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/util/ping"])
+
+        FakeURLProtocol.configure { _, _ in .init(status: 401, data: Data()) }
+        await #expect(throws: NetworkError.invalidToken) {
+            try await client.ping()
+        }
+    }
+
+    @Test("Up accounts decode and follow pagination")
+    func upAccountsPagination() async throws {
+        let pageOne = Data(#"{"data":[{"type":"accounts","id":"spending","attributes":{"displayName":"Spending","accountType":"TRANSACTIONAL","balance":{"currencyCode":"AUD","value":"125.36","valueInBaseUnits":12536}}}],"links":{"prev":null,"next":"https://up.test/accounts?page[after]=abc"}}"#.utf8)
+        let pageTwo = Data(#"{"data":[{"type":"accounts","id":"saver","attributes":{"displayName":"Rainy day","accountType":"SAVER","balance":{"currencyCode":"AUD","value":"-4.00","valueInBaseUnits":-400}}}],"links":{"prev":null,"next":null}}"#.utf8)
+        FakeURLProtocol.configure { request, _ in
+            request.url?.query?.contains("page") == true
+                ? .init(status: 200, data: pageTwo)
+                : .init(status: 200, data: pageOne)
+        }
+        let client = UpClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://up.test")!)
+
+        let accounts = try await client.fetchAccounts()
+
+        #expect(accounts == [
+            UpAccountSummary(id: "spending", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 12_536),
+            UpAccountSummary(id: "saver", displayName: "Rainy day", accountType: "SAVER", balanceCents: -400)
+        ])
+        #expect(FakeURLProtocol.requests().count == 2)
+        #expect(FakeURLProtocol.requests().first?.url?.path == "/accounts")
+    }
+
+    @Test("YNAB plans decode with last-modified dates")
+    func ynabPlans() async throws {
+        let response = Data(#"{"data":{"plans":[{"id":"p1","name":"Household","last_modified_on":"2026-12-01T10:15:30.123Z"},{"id":"p2","name":"Old","last_modified_on":null}],"default_plan":null}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: response) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let plans = try await client.fetchPlans()
+
+        #expect(plans.map(\.id) == ["p1", "p2"])
+        #expect(plans.map(\.name) == ["Household", "Old"])
+        #expect(plans[0].lastModifiedOn == Date(timeIntervalSince1970: 1_796_120_130.123))
+        #expect(plans[1].lastModifiedOn == nil)
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans"])
+    }
+
+    @Test("YNAB plans fall back to budgets on 404")
+    func ynabPlansFallback() async throws {
+        let response = Data(#"{"data":{"budgets":[{"id":"b1","name":"Legacy","last_modified_on":"2026-11-02T00:00:00Z"}]}}"#.utf8)
+        FakeURLProtocol.configure { request, _ in
+            request.url?.path == "/v1/plans"
+                ? .init(status: 404, data: Data())
+                : .init(status: 200, data: response)
+        }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let plans = try await client.fetchPlans()
+
+        #expect(plans == [YNABPlanSummary(id: "b1", name: "Legacy", lastModifiedOn: Date(timeIntervalSince1970: 1_793_577_600))])
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans", "/v1/budgets"])
+    }
+
+    @Test("YNAB accounts drop deleted and closed ones and convert balances")
+    func ynabAccountsFiltered() async throws {
+        let response = Data(#"{"data":{"accounts":[{"id":"open","name":"Everyday","type":"checking","on_budget":true,"closed":false,"deleted":false,"balance":-6211640},{"id":"closed","name":"Old card","type":"creditCard","closed":true,"deleted":false,"balance":0},{"id":"deleted","name":"Gone","type":"savings","closed":false,"deleted":true,"balance":1000}],"server_knowledge":1}}"#.utf8)
+        FakeURLProtocol.configure { _, _ in .init(status: 200, data: response) }
+        let client = YNABClient(token: "secret", httpClient: testHTTPClient(), baseURL: URL(string: "https://ynab.test/v1")!)
+
+        let accounts = try await client.fetchAccounts(planID: "plan-id")
+
+        #expect(accounts == [YNABAccountSummary(id: "open", name: "Everyday", type: "checking", balanceCents: -621_164)])
+        #expect(FakeURLProtocol.requests().map { $0.url?.path } == ["/v1/plans/plan-id/accounts"])
+    }
+
     private func testHTTPClient() -> RetryingHTTPClient {
         RetryingHTTPClient(
             transport: URLSessionTransport(session: fakeSession()),

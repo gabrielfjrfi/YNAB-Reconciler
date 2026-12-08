@@ -465,3 +465,273 @@ struct YNABSignInTests {
         #expect(model.statusMessage == "Sign in to YNAB to continue.")
     }
 }
+
+/// Guided setup (plan 006).
+@MainActor
+struct GuidedSetupTests {
+    private final class MemoryCredentialStore: CredentialStore, @unchecked Sendable {
+        private var values: [Credential: String] = [:]
+
+        func save(_ value: String, for credential: Credential) throws {
+            values[credential] = value
+        }
+
+        func value(for credential: Credential) throws -> String? {
+            values[credential]
+        }
+
+        func remove(_ credential: Credential) throws {
+            values[credential] = nil
+        }
+    }
+
+    private struct NotUsed: Error {}
+
+    nonisolated private struct FakeUpClient: UpClientProtocol {
+        let token: String
+        var accounts: [UpAccountSummary] = []
+
+        func ping() async throws {
+            guard token == "up:yeah:good" else { throw NetworkError.invalidToken }
+        }
+
+        func fetchAccounts() async throws -> [UpAccountSummary] { accounts }
+        func fetchBalanceCents(accountID: String?) async throws -> Int { throw NotUsed() }
+        func fetchTransactions(
+            since: LocalDate,
+            timeZone: TimeZone,
+            accountID: String?,
+            progress: (@concurrent @Sendable (UpFetchProgress) async -> Void)?
+        ) async throws -> [UpTransaction] {
+            throw NotUsed()
+        }
+    }
+
+    nonisolated private struct FakeYNABClient: YNABClientProtocol {
+        var plans: [YNABPlanSummary] = []
+
+        func fetchPlans() async throws -> [YNABPlanSummary] { plans }
+        func fetchAccounts(planID: String) async throws -> [YNABAccountSummary] { [] }
+        func fetchBalanceCents(planID: String, accountID: String) async throws -> Int { throw NotUsed() }
+        func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction] {
+            throw NotUsed()
+        }
+        func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] { throw NotUsed() }
+        func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
+        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
+            throw NotUsed()
+        }
+    }
+
+    private let suiteName = "GuidedSetupTests-\(UUID().uuidString)"
+
+    private var defaults: UserDefaults {
+        UserDefaults(suiteName: suiteName)!
+    }
+
+    private func makeModel(
+        credentials: MemoryCredentialStore = MemoryCredentialStore(),
+        upAccounts: [UpAccountSummary] = [],
+        plans: [YNABPlanSummary] = []
+    ) -> ReconcileViewModel {
+        ReconcileViewModel(
+            defaults: defaults,
+            credentials: credentials,
+            pushedLogStorage: MemoryPushedLogStorage(),
+            makeUpClient: { FakeUpClient(token: $0, accounts: upAccounts) },
+            makeYNABClient: { _ in FakeYNABClient(plans: plans) }
+        )
+    }
+
+    private func option(_ id: String, type: String? = nil) -> PickerOption {
+        PickerOption(id: id, name: "Name \(id)", balanceCents: 0, upAccountType: type)
+    }
+
+    // MARK: needsSetup
+
+    @Test func freshInstallNeedsSetupAndStartsOnWelcome() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel()
+        #expect(model.needsSetup)
+        #expect(model.setupResumeStep == .welcome)
+    }
+
+    @Test func needsSetupUntilTokensPlanAndAccountAreSet() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel()
+        model.upToken = "up:yeah:good"
+        #expect(model.needsSetup)
+        model.ynabToken = "ynab"
+        #expect(model.needsSetup)
+        model.select(option("plan"), for: .ynabPlan)
+        #expect(model.needsSetup)
+        model.select(option("account"), for: .ynabAccount)
+        #expect(!model.needsSetup)
+    }
+
+    @Test func expiredYNABSessionDoesNotReopenSetup() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
+        defaults.set("plan", forKey: "ynabPlanID")
+        defaults.set("account", forKey: "ynabAccountID")
+        let credentials = MemoryCredentialStore()
+        try credentials.save("up:yeah:good", for: .upToken)
+        try credentials.save("ynab", for: .ynabToken)
+        let model = makeModel(credentials: credentials)
+        #expect(model.ynabSignInState == .expired)
+        #expect(!model.needsSetup)
+    }
+
+    // MARK: Resume step
+
+    @Test func resumeStepFollowsSavedProgressAcrossRelaunches() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = MemoryCredentialStore()
+        let model = makeModel(credentials: credentials)
+
+        model.completeSetupWelcome()
+        #expect(makeModel(credentials: credentials).setupResumeStep == .up)
+
+        try await model.verifyAndSaveUpToken("up:yeah:good")
+        #expect(makeModel(credentials: credentials).setupResumeStep == .ynab)
+
+        defaults.set(Date(timeIntervalSinceNow: 7200), forKey: "ynabTokenExpiresAt")
+        try credentials.save("ynab", for: .ynabToken)
+        #expect(makeModel(credentials: credentials).setupResumeStep == .ynabPlan)
+
+        model.select(option("plan"), for: .ynabPlan)
+        // Quitting here, at step 5, resumes at step 5.
+        #expect(makeModel(credentials: credentials).setupResumeStep == .ynabAccount)
+
+        model.select(option("account"), for: .ynabAccount)
+        #expect(makeModel(credentials: credentials).setupResumeStep == .upAccount)
+
+        model.select(option(PickerOption.allUpAccountsID), for: .upAccount)
+        let relaunched = makeModel(credentials: credentials)
+        #expect(relaunched.setupResumeStep == .done)
+        #expect(relaunched.settings.upAccountID.isEmpty)
+        #expect(relaunched.selectedOptionID(for: .upAccount) == PickerOption.allUpAccountsID)
+    }
+
+    @Test func quittingAtTheUpAccountStepStillOpensSetup() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = MemoryCredentialStore()
+        try credentials.save("up:yeah:good", for: .upToken)
+        try credentials.save("ynab", for: .ynabToken)
+        let model = makeModel(credentials: credentials)
+        model.completeSetupWelcome()
+        model.select(option("plan"), for: .ynabPlan)
+        model.select(option("account"), for: .ynabAccount)
+
+        let relaunched = makeModel(credentials: credentials)
+        #expect(!relaunched.needsSetup)
+        #expect(relaunched.showsSetupAtLaunch)
+        #expect(relaunched.setupResumeStep == .upAccount)
+
+        relaunched.select(option(PickerOption.allUpAccountsID), for: .upAccount)
+        #expect(!makeModel(credentials: credentials).showsSetupAtLaunch)
+    }
+
+    @Test func idsFromBeforeGuidedSetupGoStraightToTheTabs() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("plan", forKey: "ynabPlanID")
+        defaults.set("account", forKey: "ynabAccountID")
+        let credentials = MemoryCredentialStore()
+        try credentials.save("up:yeah:good", for: .upToken)
+        try credentials.save("ynab", for: .ynabToken)
+        #expect(!makeModel(credentials: credentials).showsSetupAtLaunch)
+    }
+
+    // MARK: Up token
+
+    @Test func rejectedUpTokenIsNotSaved() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = MemoryCredentialStore()
+        let model = makeModel(credentials: credentials)
+
+        await #expect(throws: SetupError(message: "Up didn't accept that token.", isRetryable: false)) {
+            try await model.verifyAndSaveUpToken("up:yeah:bad")
+        }
+        #expect(try credentials.value(for: .upToken) == nil)
+        #expect(model.upToken.isEmpty)
+
+        try await model.verifyAndSaveUpToken(" up:yeah:good ")
+        #expect(try credentials.value(for: .upToken) == "up:yeah:good")
+    }
+
+    // MARK: Selections
+
+    @Test func changingThePlanClearsTheYNABAccount() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel()
+        model.select(option("plan-a"), for: .ynabPlan)
+        model.select(option("account"), for: .ynabAccount)
+
+        model.select(option("plan-a"), for: .ynabPlan)
+        #expect(model.settings.ynabAccountID == "account")
+
+        model.select(option("plan-b"), for: .ynabPlan)
+        #expect(model.settings.ynabAccountID.isEmpty)
+        #expect(model.selectionDisplayName(for: .ynabAccount) == "Not selected")
+        #expect(makeModel().settings.ynabAccountID.isEmpty)
+        #expect(makeModel().settings.ynabPlanID == "plan-b")
+    }
+
+    @Test func settingsShowNamesAndNeverRawIDs() {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("legacy-plan-id", forKey: "ynabPlanID")
+        let model = makeModel()
+        #expect(model.selectionDisplayName(for: .ynabPlan) == "Selected")
+        #expect(model.selectionDisplayName(for: .upAccount) == "All accounts")
+
+        model.select(PickerOption(id: "p", name: "Household", balanceCents: nil), for: .ynabPlan)
+        model.select(PickerOption(id: "u", name: "Spending", balanceCents: 10), for: .upAccount)
+        let relaunched = makeModel()
+        #expect(relaunched.selectionDisplayName(for: .ynabPlan) == "Household")
+        #expect(relaunched.selectionDisplayName(for: .upAccount) == "Spending")
+    }
+
+    @Test func singleOptionsArePreselected() {
+        let kind = ReconcileViewModel.self
+        #expect(kind.singleOptionID(for: .ynabPlan, in: [option("only")]) == "only")
+        #expect(kind.singleOptionID(for: .ynabPlan, in: [option("a"), option("b")]) == nil)
+        #expect(kind.singleOptionID(for: .ynabAccount, in: [option("only")]) == nil)
+
+        let all = option(PickerOption.allUpAccountsID)
+        #expect(kind.singleOptionID(
+            for: .upAccount,
+            in: [all, option("spend", type: "TRANSACTIONAL"), option("save", type: "SAVER")]
+        ) == "spend")
+        #expect(kind.singleOptionID(
+            for: .upAccount,
+            in: [all, option("one", type: "TRANSACTIONAL"), option("two", type: "TRANSACTIONAL")]
+        ) == nil)
+    }
+
+    @Test func plansAreMostRecentlyModifiedFirst() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel(plans: [
+            YNABPlanSummary(id: "old", name: "Old", lastModifiedOn: Date(timeIntervalSince1970: 100)),
+            YNABPlanSummary(id: "never", name: "Never", lastModifiedOn: nil),
+            YNABPlanSummary(id: "new", name: "New", lastModifiedOn: Date(timeIntervalSince1970: 200))
+        ])
+        model.ynabToken = "ynab"
+
+        let options = try await model.pickerOptions(for: .ynabPlan)
+
+        #expect(options.map(\.id) == ["new", "old", "never"])
+    }
+
+    @Test func upListStartsWithAllAccounts() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = makeModel(upAccounts: [
+            UpAccountSummary(id: "spend", displayName: "Spending", accountType: "TRANSACTIONAL", balanceCents: 500)
+        ])
+        model.upToken = "up:yeah:good"
+
+        let options = try await model.pickerOptions(for: .upAccount)
+
+        #expect(options.map(\.id) == [PickerOption.allUpAccountsID, "spend"])
+        #expect(model.preselectedOptionID(for: .upAccount, in: options) == "spend")
+    }
+}
