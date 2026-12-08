@@ -23,8 +23,8 @@ Developer settings > New OAuth application) with:
 - Privacy policy URL: `https://gabrielfjrfi.github.io/YNAB-Reconciler/privacy`
 - Default plan selection: off
 
-The **client ID** is not secret. It goes in `YNAB Reconciler/OAuthConfig.swift`
-(below). If YNAB rejects the custom-scheme redirect URI, stop: that needs a
+Done on 2026-12-08: YNAB accepted the redirect URI and issued the client ID
+used below. If YNAB ever rejects the custom-scheme redirect URI, stop: that needs a
 different plan (universal-link callback).
 
 ## Scope
@@ -37,14 +37,14 @@ already takes a bearer token, and a 401 already maps to
 
 ```swift
 enum OAuthConfig {
-    static let ynabClientID = "<client id from the owner>"
+    static let ynabClientID = "1NhfAxFGUQe-1c7RHS3-f4ts2H5PkCjMjwz3dPbQjDU"
     static let ynabRedirectURI = "reconciler-oauth://ynab-callback"
     static let ynabCallbackScheme = "reconciler-oauth"
 }
 ```
 
-If the owner hasn't supplied the client ID yet, use the literal
-`"REPLACE_WITH_CLIENT_ID"` and report it under *Open questions*.
+The client ID above is the registered app's (public, not a secret). The app is
+in YNAB's Restricted Mode: up to 25 users besides the owner can sign in.
 
 ### 2. `YNAB Reconciler/YNABAuthenticator.swift` (new)
 
