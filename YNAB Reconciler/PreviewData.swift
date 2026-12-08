@@ -19,11 +19,16 @@ extension ReconcileViewModel {
 
     /// The model behind the `-FixtureData` launch argument. It starts empty, and a refresh
     /// installs the edge fixtures (or fails, when `refreshFails` is set). It never touches
-    /// the real defaults, Keychain, pushed log or network.
-    static func fixtureLaunch(refreshFails: Bool) -> ReconcileViewModel {
+    /// the real defaults, Keychain, pushed log or network. It is signed in to YNAB with a
+    /// placeholder token, so it never asks to sign in. With `sessionExpired`, results are on
+    /// screen from launch and the YNAB session has already expired.
+    static func fixtureLaunch(refreshFails: Bool, sessionExpired: Bool = false) -> ReconcileViewModel {
         let suiteName = "FixtureLaunch"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
+        if sessionExpired {
+            defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
+        }
         let box = FixtureModelBox()
         let model = ReconcileViewModel(
             defaults: defaults,
@@ -39,6 +44,9 @@ extension ReconcileViewModel {
             }
         )
         box.model = model
+        if sessionExpired {
+            model.installEdgeFixtures()
+        }
         return model
     }
 
@@ -174,7 +182,9 @@ final class FixtureModelBox {
 
 private struct PreviewCredentialStore: CredentialStore {
     func save(_ value: String, for credential: Credential) throws {}
-    func value(for credential: Credential) throws -> String? { nil }
+    func value(for credential: Credential) throws -> String? {
+        credential == .ynabToken ? "fixture-ynab-token" : nil
+    }
     func remove(_ credential: Credential) throws {}
 }
 #endif

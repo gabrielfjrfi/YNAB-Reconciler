@@ -15,7 +15,10 @@ struct ContentView: View {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-FixtureData") {
-            _model = State(initialValue: .fixtureLaunch(refreshFails: arguments.contains("-FixtureRefreshFails")))
+            _model = State(initialValue: .fixtureLaunch(
+                refreshFails: arguments.contains("-FixtureRefreshFails"),
+                sessionExpired: arguments.contains("-FixtureSessionExpired")
+            ))
             return
         }
         #endif

@@ -21,6 +21,41 @@ struct SettingsView: View {
         self.didSave = didSave
     }
 
+    @ViewBuilder
+    private var ynabSignInRow: some View {
+        switch model.ynabSignInState {
+        case .signedOut, .expired:
+            VStack(alignment: .leading, spacing: 6) {
+                Button("Sign in with YNAB") {
+                    Task { await model.signInToYNAB() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AppTheme.standout)
+                .foregroundStyle(.white)
+                if model.ynabSignInState == .expired {
+                    Text("Your YNAB session has expired.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        case let .signedIn(expiresAt):
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Signed in to YNAB")
+                    if let expiresAt {
+                        Text("Expires at \(expiresAt.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Sign out") {
+                    model.signOutOfYNAB()
+                }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -36,16 +71,21 @@ struct SettingsView: View {
                                 .accessibilityLabel("Up API token")
                                 .accessibilityHint("Stored only in the device Keychain")
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("YNAB API token")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            SecureField("Enter YNAB API token", text: $model.ynabToken)
-                                .textContentType(.password)
-                                .focused($focusedField, equals: .ynabToken)
-                                .accessibilityLabel("YNAB API token")
-                                .accessibilityHint("Stored only in the device Keychain")
+                        ynabSignInRow
+                        #if DEBUG
+                        DisclosureGroup("Developer") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("YNAB API token")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                SecureField("Enter YNAB API token", text: $model.ynabToken)
+                                    .textContentType(.password)
+                                    .focused($focusedField, equals: .ynabToken)
+                                    .accessibilityLabel("YNAB API token")
+                                    .accessibilityHint("Stored only in the device Keychain")
+                            }
                         }
+                        #endif
                 }
 
                 Section {

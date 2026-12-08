@@ -28,6 +28,14 @@ struct ReconcileView: View {
                         Section {
                             Label(message, systemImage: "info.circle")
                                 .foregroundStyle(.secondary)
+                            if message == ReconcileViewModel.signInRequiredMessage {
+                                Button("Sign in with YNAB") {
+                                    Task { await model.signInToYNAB() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(AppTheme.standout)
+                                .foregroundStyle(.white)
+                            }
                         }
                     }
                     if model.hasRowsNeedingAction {
