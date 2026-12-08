@@ -74,62 +74,67 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Group {
-                    Section("Credentials") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Up API token")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            SecureField("Enter Up API token", text: $model.upToken)
-                                .textContentType(.password)
-                                .focused($focusedField, equals: .upToken)
-                                .accessibilityLabel("Up API token")
-                                .accessibilityHint("Stored only in the device Keychain")
-                        }
-                        ynabSignInRow
-                        #if DEBUG
-                        DisclosureGroup("Developer") {
+                    // Sample mode has no credentials to show.
+                    if !model.isSampleMode {
+                        Section("Credentials") {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("YNAB API token")
+                                Text("Up API token")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                SecureField("Enter YNAB API token", text: $model.ynabToken)
+                                SecureField("Enter Up API token", text: $model.upToken)
                                     .textContentType(.password)
-                                    .focused($focusedField, equals: .ynabToken)
-                                    .accessibilityLabel("YNAB API token")
+                                    .focused($focusedField, equals: .upToken)
+                                    .accessibilityLabel("Up API token")
                                     .accessibilityHint("Stored only in the device Keychain")
                             }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("YNAB plan ID")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Enter YNAB plan ID", text: $model.settings.ynabPlanID)
-                                    .focused($focusedField, equals: .ynabPlanID)
-                                    .accessibilityLabel("YNAB plan ID")
+                            ynabSignInRow
+                            #if DEBUG
+                            DisclosureGroup("Developer") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("YNAB API token")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    SecureField("Enter YNAB API token", text: $model.ynabToken)
+                                        .textContentType(.password)
+                                        .focused($focusedField, equals: .ynabToken)
+                                        .accessibilityLabel("YNAB API token")
+                                        .accessibilityHint("Stored only in the device Keychain")
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("YNAB plan ID")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    TextField("Enter YNAB plan ID", text: $model.settings.ynabPlanID)
+                                        .focused($focusedField, equals: .ynabPlanID)
+                                        .accessibilityLabel("YNAB plan ID")
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("YNAB account ID")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    TextField("Enter YNAB account ID", text: $model.settings.ynabAccountID)
+                                        .focused($focusedField, equals: .ynabAccountID)
+                                        .accessibilityLabel("YNAB account ID")
+                                }
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Up account ID (optional)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    TextField("Enter Up account ID", text: $model.settings.upAccountID)
+                                        .focused($focusedField, equals: .upAccountID)
+                                        .accessibilityLabel("Up account ID, optional")
+                                }
                             }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("YNAB account ID")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Enter YNAB account ID", text: $model.settings.ynabAccountID)
-                                    .focused($focusedField, equals: .ynabAccountID)
-                                    .accessibilityLabel("YNAB account ID")
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Up account ID (optional)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Enter Up account ID", text: $model.settings.upAccountID)
-                                    .focused($focusedField, equals: .upAccountID)
-                                    .accessibilityLabel("Up account ID, optional")
-                            }
+                            #endif
                         }
-                        #endif
-                }
+                    }
 
                 Section {
-                    pickerRow("YNAB plan", kind: .ynabPlan)
-                    pickerRow("YNAB account", kind: .ynabAccount)
-                    pickerRow("Up account", kind: .upAccount)
+                    if !model.isSampleMode {
+                        pickerRow("YNAB plan", kind: .ynabPlan)
+                        pickerRow("YNAB account", kind: .ynabAccount)
+                        pickerRow("Up account", kind: .upAccount)
+                    }
                     DatePicker(
                         "Start date",
                         selection: $model.settings.startDate,
@@ -141,11 +146,15 @@ struct SettingsView: View {
                             model.useAutomaticStartDate()
                         }
                     }
-                    Button("Run setup again", action: runSetup)
+                    if !model.isSampleMode {
+                        Button("Run setup again", action: runSetup)
+                    }
                 } header: {
-                    Text("Accounts")
+                    Text(model.isSampleMode ? "Dates" : "Accounts")
                 } footer: {
-                    Text("Plan and account IDs are not secret and are stored in app settings.")
+                    if !model.isSampleMode {
+                        Text("Plan and account IDs are not secret and are stored in app settings.")
+                    }
                 }
 
                 Section {
@@ -238,6 +247,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Dry run", isOn: $model.settings.dryRun)
                         .accessibilityHint("Builds and reports the exact payload without sending it")
+                        .disabled(model.isSampleMode)
                     LabeledContent("Logged Up transactions", value: "\(model.pushedLog.count)")
                     Button("Clear pushed log", role: .destructive) {
                         showsClearLogWarning = true
@@ -246,7 +256,11 @@ struct SettingsView: View {
                 } header: {
                     Text("Sending")
                 } footer: {
-                    Text("Clearing the log unlocks sent rows. Sending them again will create duplicates in YNAB.")
+                    if model.isSampleMode {
+                        Text("Sample data never sends anything.")
+                    } else {
+                        Text("Clearing the log unlocks sent rows. Sending them again will create duplicates in YNAB.")
+                    }
                 }
 
                     if let message = model.statusMessage {

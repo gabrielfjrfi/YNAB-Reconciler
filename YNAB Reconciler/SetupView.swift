@@ -9,6 +9,8 @@ struct SetupView: View {
     let onFinish: () -> Void
     /// Set when setup was reopened from Settings, so it can be left without finishing.
     let onClose: (() -> Void)?
+    /// "Try with sample data" on the Welcome step.
+    let onTrySampleData: () -> Void
 
     @State private var step: SetupStep
 
@@ -16,11 +18,13 @@ struct SetupView: View {
         model: ReconcileViewModel,
         startStep: SetupStep,
         onFinish: @escaping () -> Void,
-        onClose: (() -> Void)? = nil
+        onClose: (() -> Void)? = nil,
+        onTrySampleData: @escaping () -> Void = {}
     ) {
         self.model = model
         self.onFinish = onFinish
         self.onClose = onClose
+        self.onTrySampleData = onTrySampleData
         _step = State(initialValue: startStep)
     }
 
@@ -29,10 +33,13 @@ struct SetupView: View {
             Group {
                 switch step {
                 case .welcome:
-                    WelcomeStep {
-                        model.completeSetupWelcome()
-                        step = .up
-                    }
+                    WelcomeStep(
+                        onSetUp: {
+                            model.completeSetupWelcome()
+                            step = .up
+                        },
+                        onTrySampleData: onTrySampleData
+                    )
                 case .up:
                     UpTokenStep(model: model) { step = .ynab }
                 case .ynab:
@@ -89,6 +96,7 @@ struct SetupView: View {
 
 private struct WelcomeStep: View {
     let onSetUp: () -> Void
+    let onTrySampleData: () -> Void
 
     var body: some View {
         Form {
@@ -105,7 +113,8 @@ private struct WelcomeStep: View {
 
             Section {
                 SetupPrimaryButton("Set up", action: onSetUp)
-                // "Try with sample data" arrives with plan 007.
+                Button("Try with sample data", action: onTrySampleData)
+                    .frame(maxWidth: .infinity)
             }
             .listRowBackground(Color.clear)
         }

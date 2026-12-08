@@ -31,7 +31,7 @@ extension ReconcileViewModel {
             makeUpClient: { FakeSetupUpClient(token: $0) },
             makeYNABClient: { _ in FakeSetupYNABClient() },
             fixtureRefresh: { [box] in
-                box.model?.installEdgeFixtures()
+                box.model?.installSampleData()
             }
         )
         box.model = model

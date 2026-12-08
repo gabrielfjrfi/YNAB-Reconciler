@@ -3,11 +3,19 @@ import TransactionKit
 
 struct ReconcileView: View {
     @Bindable var model: ReconcileViewModel
+    /// Leaves sample mode; only used when `model.isSampleMode`.
+    var exitSampleMode: () -> Void = {}
     @State private var celebrationID: UUID?
 
     var body: some View {
         NavigationStack {
             List {
+                if model.isSampleMode {
+                    Section {
+                        SampleDataBanner(exit: exitSampleMode)
+                    }
+                    .listRowBackground(AppTheme.featureCard.opacity(0.98))
+                }
                 Group {
                     if let reconciliation = model.reconciliation {
                     Section {
@@ -151,6 +159,21 @@ struct ReconcileView: View {
 }
 
 /// The subtle last row showing which start date the reconciliation uses.
+/// Marks sample mode at the top of Reconcile, with the way out.
+private struct SampleDataBanner: View {
+    let exit: () -> Void
+
+    var body: some View {
+        HStack {
+            Label("Sample data", systemImage: "testtube.2")
+                .font(.headline)
+            Spacer()
+            Button("Exit", action: exit)
+                .buttonStyle(.bordered)
+        }
+    }
+}
+
 private struct StartDateCaption: View {
     let text: String
 

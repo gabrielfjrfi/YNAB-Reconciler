@@ -15,6 +15,9 @@ struct ContentView: View {
     /// Whether setup offers Close: only when reopened from Settings with setup complete.
     /// Decided when it opens, so first-time setup never gains one part-way through.
     @State private var setupIsClosable = false
+    /// The "Try with sample data" model while sample mode is on. Kept apart from `model`,
+    /// so exiting discards it and the real model is untouched.
+    @State private var sampleModel: ReconcileViewModel?
 
     @MainActor
     init() {
@@ -46,7 +49,9 @@ struct ContentView: View {
     }
 
     var body: some View {
-        if let setupStartStep {
+        if let sampleModel {
+            tabs(for: sampleModel)
+        } else if let setupStartStep {
             SetupView(
                 model: model,
                 startStep: setupStartStep,
@@ -55,18 +60,23 @@ struct ContentView: View {
                     selectedTab = .reconcile
                     Task { await model.refresh() }
                 },
-                onClose: setupIsClosable ? { self.setupStartStep = nil } : nil
+                onClose: setupIsClosable ? { self.setupStartStep = nil } : nil,
+                onTrySampleData: {
+                    selectedTab = .reconcile
+                    sampleModel = .sampleMode()
+                }
             )
             .preferredColorScheme(.light)
         } else {
-            tabs
+            tabs(for: model)
         }
     }
 
-    private var tabs: some View {
+    private func tabs(for model: ReconcileViewModel) -> some View {
         TabView(selection: $selectedTab) {
             Tab("Reconcile", systemImage: "checklist", value: .reconcile) {
-                ReconcileView(model: model)
+                // Exit returns to Welcome, which is where sample mode is entered.
+                ReconcileView(model: model, exitSampleMode: { sampleModel = nil })
             }
             Tab("Settings", systemImage: "gearshape", value: .settings) {
                 SettingsView(

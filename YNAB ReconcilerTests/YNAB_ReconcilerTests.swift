@@ -120,19 +120,19 @@ struct StartDateTests {
     }
 
     // 6
-    @Test func captionSaysReconciledOnceResultsAreInstalled() {
+    @Test func captionSaysReconciledOnceResultsAreInstalled() throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
-        model.installEdgeFixtures()
+        try model.installEdgeFixtures()
         #expect(model.reconciliation != nil)
         #expect(model.startDateCaption == "Reconciled from \(formatted(monthStart))")
     }
 
     // 7
-    @Test func captionKeepsTheOldDateWhenSettingsChange() {
+    @Test func captionKeepsTheOldDateWhenSettingsChange() throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
-        model.installEdgeFixtures()
+        try model.installEdgeFixtures()
 
         model.settings.startDate = otherDate
 
@@ -141,7 +141,7 @@ struct StartDateTests {
     }
 
     // 8
-    @Test func failedRefreshDropsTheCaptionButKeepsResults() async {
+    @Test func failedRefreshDropsTheCaptionButKeepsResults() async throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Empty state: no tokens, so the refresh stops before fetching.
@@ -153,7 +153,7 @@ struct StartDateTests {
 
         // Results on screen: they stay, the caption goes.
         let loaded = makeModel()
-        loaded.installEdgeFixtures()
+        try loaded.installEdgeFixtures()
         #expect(loaded.startDateCaption != nil)
         await loaded.refresh()
         #expect(loaded.reconciliation != nil)
@@ -162,22 +162,22 @@ struct StartDateTests {
         #expect(loaded.statusMessage != nil)
     }
 
-    @Test func captionReturnsAfterTheNextSuccessfulRefresh() async {
+    @Test func captionReturnsAfterTheNextSuccessfulRefresh() async throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
-        model.installEdgeFixtures()
+        try model.installEdgeFixtures()
         await model.refresh()
         #expect(model.startDateCaption == nil)
 
-        model.installEdgeFixtures()
+        try model.installEdgeFixtures()
         #expect(model.startDateCaption == "Reconciled from \(formatted(monthStart))")
     }
 
     // 9
-    @Test func edgeFixturesSatisfyTheBalanceIdentity() {
+    @Test func edgeFixturesSatisfyTheBalanceIdentity() throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = makeModel()
-        model.installEdgeFixtures()
+        try model.installEdgeFixtures()
         #expect(model.reconciliation?.totals.identityHolds == true)
         #expect(model.balanceWarning == nil)
     }
@@ -733,5 +733,71 @@ struct GuidedSetupTests {
 
         #expect(options.map(\.id) == [PickerOption.allUpAccountsID, "spend"])
         #expect(model.preselectedOptionID(for: .upAccount, in: options) == "spend")
+    }
+}
+
+/// "Try with sample data" (plan 007).
+@MainActor
+struct SampleModeTests {
+    /// Gives the first sendable row a category, which also selects it.
+    private func selectARow(in model: ReconcileViewModel) throws {
+        let rows = model.actionGroups.flatMap(\.rows).filter(\.isSendable)
+        let row = try #require(rows.first)
+        let categories = model.categories.flatMap(\.categories)
+        let category = try #require(categories.first)
+        model.setCategory(category, for: row)
+        #expect(model.selectedSendCount == 1)
+    }
+
+    @Test func sampleModeInstallsResultsWithTheBalanceIdentityHolding() {
+        let model = ReconcileViewModel.sampleMode()
+        #expect(model.isSampleMode)
+        #expect(model.reconciliation != nil)
+        #expect(model.reconciliation?.totals.identityHolds == true)
+        #expect(model.balanceWarning == nil)
+        #expect(model.statusMessage == nil)
+    }
+
+    @Test func sampleModeForcesDryRun() {
+        let model = ReconcileViewModel.sampleMode()
+        #expect(model.settings.dryRun)
+    }
+
+    @Test func confirmSendSendsNothing() async throws {
+        let model = ReconcileViewModel.sampleMode()
+        // Even with the toggle forced off, sample mode stays a dry run.
+        model.settings.dryRun = false
+        try selectARow(in: model)
+        model.prepareReview()
+        #expect(model.review != nil)
+
+        await model.confirmSend()
+
+        #expect(model.sendResultMessage == "Dry run complete. Nothing was sent or added to the pushed log.")
+        #expect(model.pushedLog.isEmpty)
+        #expect(model.review != nil)
+    }
+
+    @Test func refreshReloadsTheSameSampleResults() async {
+        let model = ReconcileViewModel.sampleMode()
+        let before = model.actionGroups.map(\.rows.count)
+        await model.refresh()
+        #expect(model.reconciliation != nil)
+        #expect(model.actionGroups.map(\.rows.count) == before)
+        #expect(model.statusMessage == nil)
+    }
+
+    @Test func aSampleSessionAddsNoKeysToTheStandardDefaults() async throws {
+        let before = Set(UserDefaults.standard.dictionaryRepresentation().keys)
+
+        let model = ReconcileViewModel.sampleMode()
+        await model.refresh()
+        try selectARow(in: model)
+        model.prepareReview()
+        await model.confirmSend()
+        #expect(model.saveSettings())
+
+        let after = Set(UserDefaults.standard.dictionaryRepresentation().keys)
+        #expect(after.subtracting(before).isEmpty)
     }
 }

@@ -13,7 +13,7 @@ extension ReconcileViewModel {
             pushedLogStorage: MemoryPushedLogStorage(),
             fixtureRefresh: {}
         )
-        model.installEdgeFixtures()
+        model.installSampleData()
         return model
     }
 
@@ -39,49 +39,21 @@ extension ReconcileViewModel {
                 if refreshFails {
                     model.markRefreshFailed("Refresh failed. Try again in a moment.")
                 } else {
-                    model.installEdgeFixtures()
+                    model.installSampleData()
                 }
             }
         )
         box.model = model
         if sessionExpired {
-            model.installEdgeFixtures()
+            model.installSampleData()
         }
         return model
-    }
-
-    /// Loads the bundled edge fixtures (`edge_up`, `edge_ynab`) as if a refresh had fetched them.
-    func installEdgeFixtures() {
-        let decoder = JSONDecoder()
-        let up = try! decoder.decode(UpResponse.self, from: Self.fixtureData(named: "edge_up"))
-        let ynabResponse = try! decoder.decode(YNABResponse.self, from: Self.fixtureData(named: "edge_ynab"))
-        let ynab = ynabResponse.normalizedTransactions().values
-
-        let categoryValues = Dictionary(
-            ynab.compactMap { transaction -> (String, YNABCategory)? in
-                guard let id = transaction.categoryID, let name = transaction.categoryName else { return nil }
-                return (id, YNABCategory(id: id, name: name))
-            },
-            uniquingKeysWith: { first, _ in first }
-        ).values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let categories = [
-            YNABCategoryGroup(id: "fixture-categories", name: "Fixture categories", categories: categoryValues)
-        ]
-        let payees = Set(ynab.map(\.payeeName).filter { !$0.isEmpty })
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        installFixture(up: up.data, ynab: ynab, categories: categories, payees: payees)
     }
 
     static func dryRunFixturePreview() -> ReconcileViewModel {
         let model = fixturePreview()
         model.settings.dryRun = true
         return model
-    }
-
-    fileprivate static func fixtureData(named name: String) -> Data {
-        let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "PreviewFixtures")
-            ?? Bundle.main.url(forResource: name, withExtension: "json")!
-        return try! Data(contentsOf: url)
     }
 }
 

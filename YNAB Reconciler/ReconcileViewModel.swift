@@ -315,6 +315,8 @@ final class ReconcileViewModel {
     private(set) var ynabPlanName: String?
     private(set) var ynabAccountName: String?
     private(set) var upAccountName: String?
+    /// True for the "Try with sample data" model: bundled fixtures, nothing is ever sent.
+    let isSampleMode: Bool
 
     /// The 1st of the month the model last applied automatically.
     private var automaticStartDate: Date
@@ -341,8 +343,10 @@ final class ReconcileViewModel {
         authenticator: (any YNABAuthenticating)? = nil,
         makeUpClient: (@Sendable (String) -> any UpClientProtocol)? = nil,
         makeYNABClient: (@Sendable (String) -> any YNABClientProtocol)? = nil,
-        fixtureRefresh: (@MainActor () -> Void)? = nil
+        fixtureRefresh: (@MainActor () -> Void)? = nil,
+        isSampleMode: Bool = false
     ) {
+        self.isSampleMode = isSampleMode
         self.defaults = defaults
         self.credentials = credentials
         accountSettings = AccountSettingsStore(defaults: defaults)
@@ -1057,7 +1061,8 @@ final class ReconcileViewModel {
 
     func confirmSend() async {
         guard let review else { return }
-        if settings.dryRun {
+        // Sample mode is always a dry run, whatever the toggle says.
+        if settings.dryRun || isSampleMode {
             sendResultMessage = "Dry run complete. Nothing was sent or added to the pushed log."
             return
         }
