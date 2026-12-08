@@ -7,10 +7,10 @@ Setup - a .env file beside this script:
 
     UP_TOKEN=up:yeah:xxxxxxxxxxxxxxxx
     YNAB_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxx
-    YNAB_PLAN_ID=04431b71-0f95-440a-9358-789bac55c034
-    YNAB_ACCOUNT_ID=48632bd8-ed08-4eda-85e8-2dd841ce0607
-    UP_ACCOUNT_ID=554182c7-58a0-4b41-b730-15896f9657c0   # optional
-    SPLIT_PARTNERS=$gabriele_ged                         # optional, comma-separated
+    YNAB_PLAN_ID=00000000-0000-0000-0000-000000000000
+    YNAB_ACCOUNT_ID=00000000-0000-0000-0000-000000000000
+    UP_ACCOUNT_ID=00000000-0000-0000-0000-000000000000   # optional
+    SPLIT_PARTNERS=$partner_handle                       # optional, comma-separated
 
 Usage:
     python3 ynab_gap.py                       # prompts for the start date
