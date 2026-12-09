@@ -5,7 +5,7 @@ permalink: /privacy
 
 # Reconciler privacy policy
 
-**Last updated:** 8 December 2026
+**Last updated:** 10 December 2026
 
 Reconciler ("the app") is an independent iPhone app that compares your Up Bank
 transactions with one account in your YNAB plan and helps you enter what's
@@ -17,8 +17,11 @@ A Budget) or Up.
 - **Up:** with the personal access token you enter, the app reads your Up
   accounts and transactions. It never changes anything in Up.
 - **YNAB:** after you sign in with YNAB, the app reads your plans, accounts,
-  categories, payees and the transactions of the account you choose, and it
-  creates the transactions you review and confirm.
+  categories, payees and the transactions of the account you choose. The only
+  thing it writes to YNAB is the new transactions you review and confirm
+  (date, amount, payee name, category, memo and cleared status; YNAB adds a
+  payee if the name is new). It never edits, flags or deletes existing
+  transactions, and it changes nothing else in your plan.
 
 ## Where your data goes
 
@@ -32,6 +35,7 @@ A Budget) or Up.
 - Data obtained through the YNAB API is never passed to any third party,
   knowingly or otherwise. There are no analytics, advertising or tracking
   tools in the app.
+- Your data is never sold.
 
 ## How long data is kept
 
@@ -58,5 +62,12 @@ The app is not directed at children under 13.
 ## Changes and contact
 
 Changes to this policy will be posted on this page with a new "Last updated"
-date. Questions: open an issue at
+date.
+
+If the way the app uses data obtained through the YNAB API ever changes, or
+the app starts using YNAB data it did not use before, the app will tell you
+what is changing and ask for your consent again before it accesses or uses
+YNAB data in the new way. If you don't agree, the app will not do it.
+
+Questions: open an issue at
 <https://github.com/gabrielfjrfi/YNAB-Reconciler/issues>.
