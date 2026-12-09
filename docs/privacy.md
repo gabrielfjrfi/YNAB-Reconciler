@@ -32,9 +32,12 @@ transactions against the user's YNAB account. It is used for no other purpose.
 
 ## 2. Storage and security
 
-- The Up personal access token and the YNAB access token are stored solely in
-  the iOS Keychain on the user's device. They are excluded from backups and
-  are not transferred to other devices.
+- The app never requests or receives the user's YNAB password. Sign-in takes
+  place on YNAB's own website, which issues the app a temporary authorisation
+  (an OAuth access token) that expires after approximately two hours.
+- The Up personal access token and the temporary YNAB authorisation are stored
+  solely in the iOS Keychain on the user's device. They are excluded from
+  backups and are not transferred to other devices.
 - Transactions and other responses from the Up and YNAB APIs are cached solely
   on the user's device, in encrypted app storage that is excluded from iCloud
   backup.
