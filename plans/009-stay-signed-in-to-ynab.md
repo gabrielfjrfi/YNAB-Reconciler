@@ -17,8 +17,8 @@ must never ship in the app, so a relay holds it. The relay is already written
 
 ## Prerequisites (owner, before implementing)
 
-- The relay is deployed and its address is filled in below. **If the line in
-  section 1 still says `RELAY-URL-PENDING`, stop and report Blocked.**
+- The relay is deployed (done 2026-12-10) at
+  `https://reconciler-relay.gabrielfjrfi.workers.dev`.
 - The YNAB OAuth app keeps its redirect URI `reconciler-oauth://ynab-callback`.
 
 ## Scope
@@ -31,7 +31,7 @@ App target and its tests, plus **one line** in `TransactionKit/Sources/Networkin
 Add:
 
 ```swift
-static let ynabRelayBaseURL = URL(string: "https://RELAY-URL-PENDING")!
+static let ynabRelayBaseURL = URL(string: "https://reconciler-relay.gabrielfjrfi.workers.dev")!
 ```
 
 ### 2. `TransactionKit/Sources/Networking/Credentials.swift`
