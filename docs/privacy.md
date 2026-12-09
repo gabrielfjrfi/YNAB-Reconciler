@@ -35,7 +35,8 @@ A Budget) or Up.
 - Data obtained through the YNAB API is never passed to any third party,
   knowingly or otherwise. There are no analytics, advertising or tracking
   tools in the app.
-- Your data is never sold.
+- User data, including data obtained through the YNAB API, is never sold,
+  rented or traded to any party.
 
 ## How long data is kept
 
@@ -64,10 +65,12 @@ The app is not directed at children under 13.
 Changes to this policy will be posted on this page with a new "Last updated"
 date.
 
-If the way the app uses data obtained through the YNAB API ever changes, or
-the app starts using YNAB data it did not use before, the app will tell you
-what is changing and ask for your consent again before it accesses or uses
-YNAB data in the new way. If you don't agree, the app will not do it.
+**Material changes.** Should the app's use of data obtained through the YNAB
+API change, or should the app begin to access YNAB data it did not previously
+access, this policy will be updated and users will be notified within the app.
+Renewed consent will be obtained before any such data is accessed or used in
+the new manner. Where consent is not given, the change will not apply to that
+user's data.
 
 Questions: open an issue at
 <https://github.com/gabrielfjrfi/YNAB-Reconciler/issues>.
