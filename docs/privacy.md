@@ -1,13 +1,13 @@
 ---
-title: Reconciler privacy policy
+title: Reconciler for YNAB Privacy Policy
 permalink: /privacy
 ---
 
-# Reconciler Privacy Policy
+# Reconciler for YNAB Privacy Policy
 
 **Last updated:** 10 December 2026
 
-This Privacy Policy describes how Reconciler ("the app") accesses, uses, stores
+This Privacy Policy describes how Reconciler for YNAB ("the app") accesses, uses, stores
 and protects data. The app is an independent iPhone application that compares
 a user's Up Bank transactions with one account in the user's YNAB plan and
 assists the user in entering transactions that are missing. The app is not
