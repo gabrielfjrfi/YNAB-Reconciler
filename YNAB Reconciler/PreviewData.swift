@@ -25,6 +25,8 @@ extension ReconcileViewModel {
     /// `fakeExpiredYNABSession`, the access token has expired but a refresh token renews it
     /// through a fake relay; otherwise the relay is never contacted. `sessionExpiredEmpty` is
     /// like `sessionExpired` but installs no results, so the app opens on the Ready card.
+    /// Signing in uses a fake authenticator, so the real YNAB sign-in page never opens; in the
+    /// two expired cases the new tokens are kept in memory, so the session then reads as signed in.
     static func fixtureLaunch(
         refreshFails: Bool,
         sessionExpired: Bool = false,
@@ -37,11 +39,20 @@ extension ReconcileViewModel {
         if sessionExpired || sessionExpiredEmpty || fakeExpiredYNABSession {
             defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
         }
+        let credentials: any CredentialStore
+        if fakeExpiredYNABSession {
+            credentials = FakeExpiredSessionCredentialStore()
+        } else if sessionExpired || sessionExpiredEmpty {
+            credentials = FixtureExpiredCredentialStore()
+        } else {
+            credentials = PreviewCredentialStore()
+        }
         let box = FixtureModelBox()
         let model = ReconcileViewModel(
             defaults: defaults,
-            credentials: fakeExpiredYNABSession ? FakeExpiredSessionCredentialStore() : PreviewCredentialStore(),
+            credentials: credentials,
             pushedLogStorage: MemoryPushedLogStorage(),
+            authenticator: FakeSetupAuthenticator(),
             tokenRelay: fakeExpiredYNABSession ? FakeYNABTokenRelay() : OfflineTokenRelay(),
             fixtureRefresh: { [box] in
                 guard let model = box.model else { return }
@@ -195,5 +206,25 @@ private struct PreviewCredentialStore: CredentialStore {
         credential == .ynabToken ? "fixture-ynab-token" : nil
     }
     func remove(_ credential: Credential) throws {}
+}
+
+/// Backs `-FixtureSessionExpired` and `-FixtureSessionExpiredEmpty`: starts with only the
+/// placeholder access token and no refresh token, and keeps whatever is saved in memory, so a
+/// fake sign-in leaves the session signed in.
+nonisolated private final class FixtureExpiredCredentialStore: CredentialStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Credential: String] = [.ynabToken: "fixture-ynab-token"]
+
+    func save(_ value: String, for credential: Credential) throws {
+        lock.withLock { values[credential] = value }
+    }
+
+    func value(for credential: Credential) throws -> String? {
+        lock.withLock { values[credential] }
+    }
+
+    func remove(_ credential: Credential) throws {
+        lock.withLock { values[credential] = nil }
+    }
 }
 #endif

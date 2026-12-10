@@ -536,10 +536,11 @@ final class ReconcileViewModel {
         return .signedIn(expiresAt: ynabTokenExpiresAt)
     }
 
-    /// True when the main screen should ask for a YNAB sign-in: setup is complete, this is
-    /// not sample mode, and either the session has expired or the last action asked for it.
+    /// True when the main screen should ask for a YNAB sign-in: this is not sample mode, and
+    /// either the session has expired or the last action asked for it. First-run setup needs
+    /// no check here, because `SetupView` covers the main screen until it is done.
     var showsYNABSignInPrompt: Bool {
-        !isSampleMode && !needsSetup
+        !isSampleMode
             && (ynabSignInState == .expired || statusMessage == Self.signInRequiredMessage)
     }
 

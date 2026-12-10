@@ -48,7 +48,9 @@ private final class FakeSetupModelBox {
     weak var model: ReconcileViewModel?
 }
 
-private struct FakeSetupAuthenticator: YNABAuthenticating {
+/// Signs in at once with placeholder tokens, without opening the YNAB web sign-in. Also used
+/// by every `-FixtureData` launch.
+struct FakeSetupAuthenticator: YNABAuthenticating {
     func signIn() async throws -> YNABTokens {
         YNABTokens(
             accessToken: "fake-ynab-token",

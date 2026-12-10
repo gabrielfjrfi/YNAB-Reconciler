@@ -1451,9 +1451,11 @@ struct SignInPromptTests {
     }
 
     /// Setup complete; the YNAB token expires at `expiresAt`, renewable when `refreshToken` is set.
+    /// With `signedOut`, no YNAB token is saved.
     private func makeModel(
         expiresAt: Date,
         refreshToken: Bool = false,
+        signedOut: Bool = false,
         planID: String = "plan",
         isSampleMode: Bool = false
     ) throws -> ReconcileViewModel {
@@ -1462,7 +1464,9 @@ struct SignInPromptTests {
         defaults.set("account", forKey: "ynabAccountID")
         let credentials = Store()
         try credentials.save("up:yeah:good", for: .upToken)
-        try credentials.save("ynab", for: .ynabToken)
+        if !signedOut {
+            try credentials.save("ynab", for: .ynabToken)
+        }
         if refreshToken {
             try credentials.save("refresh", for: .ynabRefreshToken)
         }
@@ -1494,11 +1498,28 @@ struct SignInPromptTests {
         #expect(!model.showsYNABSignInPrompt)
     }
 
-    @Test func incompleteSetupShowsNoPrompt() throws {
+    @Test func expiredSessionWithIncompleteSetupShowsThePrompt() throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: -60), planID: "")
         #expect(model.needsSetup)
+        #expect(model.ynabSignInState == .expired)
+        #expect(model.showsYNABSignInPrompt)
+    }
+
+    @Test func signedOutWithoutMessageShowsNoPrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: 3600), signedOut: true)
+        #expect(model.ynabSignInState == .signedOut)
+        #expect(model.statusMessage == nil)
         #expect(!model.showsYNABSignInPrompt)
+    }
+
+    @Test func signedOutWithSignInMessageShowsThePrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: 3600), signedOut: true)
+        model.statusMessage = ReconcileViewModel.signInRequiredMessage
+        #expect(model.ynabSignInState == .signedOut)
+        #expect(model.showsYNABSignInPrompt)
     }
 
     @Test func signInMessageShowsThePrompt() throws {
