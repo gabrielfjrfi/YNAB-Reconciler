@@ -34,22 +34,34 @@ transactions against the user's YNAB account. It is used for no other purpose.
 
 - The app never requests or receives the user's YNAB password. Sign-in takes
   place on YNAB's own website, which issues the app a temporary authorisation
-  (an OAuth access token) that expires after approximately two hours.
-- The Up personal access token and the temporary YNAB authorisation are stored
-  solely in the iOS Keychain on the user's device. They are excluded from
-  backups and are not transferred to other devices.
+  (an OAuth access token) that expires after approximately two hours, together
+  with a renewal token that allows the app to remain signed in.
+- The Up personal access token, the temporary YNAB authorisation and the
+  renewal token are stored solely in the iOS Keychain on the user's device.
+  They are excluded from backups and are not transferred to other devices.
 - Transactions and other responses from the Up and YNAB APIs are cached solely
   on the user's device, in encrypted app storage that is excluded from iCloud
   backup.
-- All communication with Up and YNAB takes place over encrypted (HTTPS)
-  connections.
+- All communication with Up, YNAB and the sign-in relay described in section
+  3 takes place over encrypted (HTTPS) connections.
 
 ## 3. Disclosure to third parties
 
-- The app transmits data only to the Up API (`api.up.com.au`) and the YNAB API
-  (`api.ynab.com`), and only on the user's behalf. The developer operates no
-  server and does not receive, and has no access to, any user's tokens,
-  transactions or other data.
+- The app transmits data only to the Up API (`api.up.com.au`), the YNAB API
+  (`api.ynab.com`) and, for YNAB sign-in alone, the sign-in relay described
+  below, and only on the user's behalf.
+- **Sign-in relay.** YNAB requires that sign-in be completed by a service that
+  holds the application's secret key, which cannot be stored safely within an
+  app. For this sole purpose the developer operates a relay
+  (`reconciler-relay.gabrielfjrfi.workers.dev`, hosted on Cloudflare Workers).
+  When the user signs in, and when the app renews its authorisation, the app
+  sends the relay the one-time sign-in code or the renewal token; the relay
+  forwards it to YNAB and returns YNAB's response to the app. The relay does
+  not store or log sign-in codes or tokens, and it never receives
+  transactions, plan data, the Up token or any other user data.
+- Apart from the sign-in relay, the developer operates no server. The
+  developer does not receive, and has no access to, any user's transactions,
+  plan data or Up token.
 - Data obtained through the Up API or the YNAB API is not disclosed to any
   third party, knowingly or otherwise. The sole exception is inherent to the
   app's function: transactions confirmed by the user, which originate from Up,
@@ -78,7 +90,7 @@ Users may also revoke the app's access at any time: in YNAB, under Account
 Settings > Developer Settings (authorized applications); and in Up, by
 generating a new personal access token, which invalidates the previous one.
 
-As the developer holds no user data, there is no data for the developer to
+As the developer retains no user data, there is no data for the developer to
 delete. Requests concerning data deletion may nevertheless be made using the
 contact details below and will be answered.
 
