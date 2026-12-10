@@ -27,7 +27,8 @@ struct ContentView: View {
             // Fixture launches never show setup.
             _model = State(initialValue: .fixtureLaunch(
                 refreshFails: arguments.contains("-FixtureRefreshFails"),
-                sessionExpired: arguments.contains("-FixtureSessionExpired")
+                sessionExpired: arguments.contains("-FixtureSessionExpired"),
+                fakeExpiredYNABSession: arguments.contains("-FakeExpiredYNABSession")
             ))
             return
         }

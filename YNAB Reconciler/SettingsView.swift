@@ -56,7 +56,8 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Signed in to YNAB")
-                    if let expiresAt {
+                    // A session with a refresh token renews itself, so its expiry doesn't matter.
+                    if let expiresAt, !model.hasYNABRefreshToken {
                         Text("Expires at \(expiresAt.formatted(date: .omitted, time: .shortened))")
                             .font(.caption)
                             .foregroundStyle(.secondary)

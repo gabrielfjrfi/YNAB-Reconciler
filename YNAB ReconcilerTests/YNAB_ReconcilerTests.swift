@@ -192,7 +192,7 @@ struct AppLinksTests {
     }
 }
 
-/// YNAB OAuth sign-in (plan 005).
+/// YNAB OAuth sign-in (plan 005) and staying signed in through the relay (plan 009).
 @MainActor
 struct YNABSignInTests {
     private final class MemoryCredentialStore: CredentialStore, @unchecked Sendable {
@@ -211,26 +211,41 @@ struct YNABSignInTests {
         }
     }
 
-    /// Records requests. YNAB requests get `ynabStatusCode`; Up requests get an empty 200 page.
+    /// Records requests. YNAB requests get `ynabStatusCode`, or `ynabStatusForToken` when set;
+    /// Up requests get an empty 200 page.
     private final class RecordingTransport: HTTPTransport, @unchecked Sendable {
         private let lock = NSLock()
         private var hosts: [String] = []
+        private var tokens: [String] = []
         let ynabStatusCode: Int
+        let ynabStatusForToken: (@Sendable (String) -> Int)?
 
-        init(ynabStatusCode: Int) {
+        init(ynabStatusCode: Int, ynabStatusForToken: (@Sendable (String) -> Int)? = nil) {
             self.ynabStatusCode = ynabStatusCode
+            self.ynabStatusForToken = ynabStatusForToken
         }
 
         var requestedHosts: [String] {
             lock.withLock { hosts }
         }
 
+        /// The bearer tokens sent to YNAB, in order.
+        var ynabTokens: [String] {
+            lock.withLock { tokens }
+        }
+
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             let host = request.url?.host() ?? ""
-            lock.withLock { hosts.append(host) }
+            let token = (request.value(forHTTPHeaderField: "Authorization") ?? "")
+                .replacingOccurrences(of: "Bearer ", with: "")
+            lock.withLock {
+                hosts.append(host)
+                if host == "api.ynab.com" { tokens.append(token) }
+            }
+            let ynabStatus = ynabStatusForToken?(token) ?? ynabStatusCode
             let response = HTTPURLResponse(
                 url: request.url!,
-                statusCode: host == "api.ynab.com" ? ynabStatusCode : 200,
+                statusCode: host == "api.ynab.com" ? ynabStatus : 200,
                 httpVersion: nil,
                 headerFields: nil
             )!
@@ -239,12 +254,84 @@ struct YNABSignInTests {
     }
 
     private struct FakeAuthenticator: YNABAuthenticating {
-        let result: Result<YNABSession, YNABAuthError>
+        let result: Result<YNABTokens, YNABAuthError>
 
-        func signIn() async throws -> YNABSession {
+        func signIn() async throws -> YNABTokens {
             try result.get()
         }
     }
+
+    /// Counts renewals. With `isHeld`, each renewal waits until `release()`.
+    private final class FakeRelay: YNABTokenRelaying, @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls: [String] = []
+        private var isHeld: Bool
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        let result: Result<YNABTokens, YNABRelayError>
+
+        init(result: Result<YNABTokens, YNABRelayError>, isHeld: Bool = false) {
+            self.result = result
+            self.isHeld = isHeld
+        }
+
+        /// The refresh tokens passed to `refresh`, in order.
+        var refreshCalls: [String] {
+            lock.withLock { calls }
+        }
+
+        func release() {
+            let waiting = lock.withLock {
+                isHeld = false
+                defer { waiters = [] }
+                return waiters
+            }
+            waiting.forEach { $0.resume() }
+        }
+
+        func exchange(code: String, codeVerifier: String) async throws(YNABRelayError) -> YNABTokens {
+            try result.get()
+        }
+
+        func refresh(refreshToken: String) async throws(YNABRelayError) -> YNABTokens {
+            lock.withLock { calls.append(refreshToken) }
+            await withCheckedContinuation { continuation in
+                let mustWait = lock.withLock {
+                    if isHeld { waiters.append(continuation) }
+                    return isHeld
+                }
+                if !mustWait { continuation.resume() }
+            }
+            return try result.get()
+        }
+    }
+
+    /// Answers YNAB list requests for one token and rejects every other token.
+    nonisolated private struct TokenCheckingYNABClient: YNABClientProtocol {
+        struct NotUsed: Error {}
+        let token: String
+        let acceptedToken: String
+
+        func fetchPlans() async throws -> [YNABPlanSummary] {
+            guard token == acceptedToken else { throw NetworkError.invalidToken }
+            return [YNABPlanSummary(id: "plan", name: "Plan", lastModifiedOn: nil)]
+        }
+        func fetchAccounts(planID: String) async throws -> [YNABAccountSummary] { throw NotUsed() }
+        func fetchBalanceCents(planID: String, accountID: String) async throws -> Int { throw NotUsed() }
+        func fetchTransactions(planID: String, accountID: String, since: LocalDate) async throws -> [YNABTransaction] {
+            throw NotUsed()
+        }
+        func fetchCategories(planID: String) async throws -> [YNABCategoryGroup] { throw NotUsed() }
+        func fetchPayees(planID: String) async throws -> [String] { throw NotUsed() }
+        func createTransactions(planID: String, request: YNABCreateRequest) async throws -> [String] {
+            throw NotUsed()
+        }
+    }
+
+    private static let renewed = YNABTokens(
+        accessToken: "new-access",
+        refreshToken: "new-refresh",
+        expiresAt: Date(timeIntervalSinceNow: 7200)
+    )
 
     private let suiteName = "YNABSignInTests-\(UUID().uuidString)"
 
@@ -255,15 +342,32 @@ struct YNABSignInTests {
     private func makeModel(
         credentials: MemoryCredentialStore = MemoryCredentialStore(),
         transport: any HTTPTransport = RecordingTransport(ynabStatusCode: 500),
-        authenticator: any YNABAuthenticating = FakeAuthenticator(result: .failure(.failed))
+        authenticator: any YNABAuthenticating = FakeAuthenticator(result: .failure(.failed)),
+        relay: any YNABTokenRelaying = FakeRelay(result: .failure(.unavailable)),
+        pushedLogStorage: any PushedLogStorage = MemoryPushedLogStorage(),
+        makeYNABClient: (@Sendable (String) -> any YNABClientProtocol)? = nil,
+        fixtureRefresh: (@MainActor () -> Void)? = nil
     ) -> ReconcileViewModel {
         ReconcileViewModel(
             defaults: defaults,
             credentials: credentials,
-            pushedLogStorage: MemoryPushedLogStorage(),
+            pushedLogStorage: pushedLogStorage,
             transport: transport,
-            authenticator: authenticator
+            authenticator: authenticator,
+            tokenRelay: relay,
+            confirmOwner: { true },
+            makeYNABClient: makeYNABClient,
+            fixtureRefresh: fixtureRefresh
         )
+    }
+
+    /// Credentials for a renewable session whose access token expired a minute ago.
+    private func expiredRenewableSession() throws -> MemoryCredentialStore {
+        defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
+        let credentials = MemoryCredentialStore()
+        try credentials.save("old-access", for: .ynabToken)
+        try credentials.save("old-refresh", for: .ynabRefreshToken)
+        return credentials
     }
 
     /// A model with both tokens, plan and account, ready for a real refresh.
@@ -276,11 +380,13 @@ struct YNABSignInTests {
 
     // MARK: Authorize URL
 
-    @Test func authorizeURLHasImplicitGrantParametersAndNoScope() throws {
+    // Criterion 1
+    @Test func authorizeURLHasCodeGrantPKCEParametersAndNoScope() throws {
         let url = YNABAuthenticator.authorizeURL(
             clientID: OAuthConfig.ynabClientID,
             redirectURI: OAuthConfig.ynabRedirectURI,
-            state: "abc123"
+            state: "abc123",
+            codeChallenge: "challenge-xyz"
         )
         let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
         let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
@@ -290,8 +396,11 @@ struct YNABSignInTests {
         #expect(components.path == "/oauth/authorize")
         #expect(items["client_id"] == OAuthConfig.ynabClientID)
         #expect(items["redirect_uri"] == "reconciler-oauth://ynab-callback")
-        #expect(items["response_type"] == "token")
+        #expect(items["response_type"] == "code")
+        #expect(items["code_challenge"] == "challenge-xyz")
+        #expect(items["code_challenge_method"] == "S256")
         #expect(items["state"] == "abc123")
+        #expect(!url.absoluteString.contains("response_type=token"))
         #expect(items["scope"] == nil)
         #expect(url.absoluteString.contains("redirect_uri=reconciler-oauth%3A%2F%2Fynab-callback"))
     }
@@ -302,34 +411,53 @@ struct YNABSignInTests {
         #expect(first != YNABAuthenticator.makeState())
     }
 
-    // MARK: Callback fragment
+    // Criterion 2
+    @Test func codeChallengeMatchesRFC7636AppendixB() {
+        #expect(
+            YNABAuthenticator.codeChallenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+                == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        )
+    }
 
-    @Test func callbackWithMatchingStateGivesASession() throws {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let url = URL(string: "reconciler-oauth://ynab-callback#access_token=tok-123&token_type=bearer&expires_in=7200&state=s1")!
-        let session = try YNABAuthenticator.parseCallback(url, expectedState: "s1", now: now)
-        #expect(session.accessToken == "tok-123")
-        #expect(session.expiresAt == now.addingTimeInterval(7200))
+    @Test func codeVerifierIs43Base64URLCharactersAndNewEachTime() {
+        let verifier = YNABAuthenticator.makeCodeVerifier()
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        #expect(verifier.count == 43)
+        #expect(verifier.unicodeScalars.allSatisfy(allowed.contains))
+        #expect(verifier != YNABAuthenticator.makeCodeVerifier())
+    }
+
+    // MARK: Callback query
+
+    @Test func callbackWithMatchingStateGivesTheCode() throws {
+        let url = URL(string: "reconciler-oauth://ynab-callback?code=abc-123&state=s1")!
+        #expect(try YNABAuthenticator.parseCallback(url, expectedState: "s1") == "abc-123")
     }
 
     @Test func callbackWithAnotherStateIsRejected() {
-        let url = URL(string: "reconciler-oauth://ynab-callback#access_token=tok&expires_in=7200&state=other")!
+        let url = URL(string: "reconciler-oauth://ynab-callback?code=abc&state=other")!
         #expect(throws: YNABAuthError.stateMismatch) {
             try YNABAuthenticator.parseCallback(url, expectedState: "s1")
         }
     }
 
     @Test func callbackWithAccessDeniedIsRejected() {
-        let url = URL(string: "reconciler-oauth://ynab-callback#error=access_denied&state=s1")!
+        let url = URL(string: "reconciler-oauth://ynab-callback?error=access_denied&state=s1")!
         #expect(throws: YNABAuthError.denied("access_denied")) {
             try YNABAuthenticator.parseCallback(url, expectedState: "s1")
         }
     }
 
-    @Test func callbackWithoutATokenIsRejected() {
-        let url = URL(string: "reconciler-oauth://ynab-callback#expires_in=7200&state=s1")!
-        #expect(throws: YNABAuthError.invalidCallback) {
-            try YNABAuthenticator.parseCallback(url, expectedState: "s1")
+    @Test func callbackWithoutACodeIsRejected() {
+        for url in [
+            URL(string: "reconciler-oauth://ynab-callback?state=s1")!,
+            URL(string: "reconciler-oauth://ynab-callback?code=&state=s1")!,
+            // The implicit grant's fragment is no longer read.
+            URL(string: "reconciler-oauth://ynab-callback?state=s1#code=abc")!
+        ] {
+            #expect(throws: YNABAuthError.invalidCallback) {
+                try YNABAuthenticator.parseCallback(url, expectedState: "s1")
+            }
         }
     }
 
@@ -350,20 +478,28 @@ struct YNABSignInTests {
         #expect(makeModel(credentials: credentials).ynabSignInState == .expired)
     }
 
-    @Test func signInSavesTokenAndExpiry() async throws {
+    // Criterion 3
+    @Test func signInSavesBothTokensAndExpiry() async throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let credentials = MemoryCredentialStore()
         let expiry = Date(timeIntervalSinceNow: 7200)
         let model = makeModel(
             credentials: credentials,
-            authenticator: FakeAuthenticator(result: .success(YNABSession(accessToken: "tok", expiresAt: expiry)))
+            authenticator: FakeAuthenticator(result: .success(YNABTokens(
+                accessToken: "tok",
+                refreshToken: "refresh",
+                expiresAt: expiry
+            )))
         )
         model.statusMessage = "Old message"
 
         await model.signInToYNAB()
 
         #expect(try credentials.value(for: .ynabToken) == "tok")
+        #expect(try credentials.value(for: .ynabRefreshToken) == "refresh")
         #expect(defaults.object(forKey: "ynabTokenExpiresAt") as? Date == expiry)
+        #expect(defaults.dictionaryRepresentation().values.contains { $0 as? String == "refresh" } == false)
+        #expect(model.hasYNABRefreshToken)
         #expect(model.ynabSignInState == .signedIn(expiresAt: expiry))
         #expect(model.statusMessage == nil)
     }
@@ -381,13 +517,15 @@ struct YNABSignInTests {
         #expect(mismatch.ynabSignInState == .signedOut)
     }
 
-    @Test func signOutRemovesTokenAndKeepsIDs() async throws {
+    // Criterion 8
+    @Test func signOutRemovesBothTokensAndExpiryAndKeepsIDs() async throws {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let credentials = MemoryCredentialStore()
         let model = makeModel(
             credentials: credentials,
-            authenticator: FakeAuthenticator(result: .success(YNABSession(
+            authenticator: FakeAuthenticator(result: .success(YNABTokens(
                 accessToken: "tok",
+                refreshToken: "refresh",
                 expiresAt: Date(timeIntervalSinceNow: 7200)
             )))
         )
@@ -399,8 +537,10 @@ struct YNABSignInTests {
         model.signOutOfYNAB()
 
         #expect(try credentials.value(for: .ynabToken) == nil)
+        #expect(try credentials.value(for: .ynabRefreshToken) == nil)
         #expect(defaults.object(forKey: "ynabTokenExpiresAt") == nil)
         #expect(model.ynabSignInState == .signedOut)
+        #expect(!model.hasYNABRefreshToken)
         let relaunched = makeModel(credentials: credentials)
         #expect(relaunched.settings.ynabPlanID == "plan")
         #expect(relaunched.settings.ynabAccountID == "account")
@@ -463,6 +603,336 @@ struct YNABSignInTests {
         #expect(transport.requestedHosts.contains("api.ynab.com"))
         #expect(model.ynabSignInState == .expired)
         #expect(model.statusMessage == "Sign in to YNAB to continue.")
+    }
+
+    // MARK: Staying signed in (plan 009)
+
+    @Test func refreshTokenKeepsAnExpiredSessionSignedIn() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        let model = makeModel(credentials: credentials)
+        guard case .signedIn = model.ynabSignInState else {
+            Issue.record("Expected signed in, got \(model.ynabSignInState)")
+            return
+        }
+        #expect(model.hasYNABRefreshToken)
+    }
+
+    // Criterion 4
+    @Test func expiredTokenIsRenewedBeforeRefreshWithNoSignInPrompt() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        let relay = FakeRelay(result: .success(Self.renewed))
+        var refreshed = false
+        let model = makeModel(credentials: credentials, relay: relay, fixtureRefresh: { refreshed = true })
+
+        await model.refresh()
+
+        #expect(refreshed)
+        #expect(relay.refreshCalls == ["old-refresh"])
+        #expect(model.statusMessage == nil)
+        #expect(try credentials.value(for: .ynabToken) == "new-access")
+        #expect(try credentials.value(for: .ynabRefreshToken) == "new-refresh")
+        #expect(defaults.object(forKey: "ynabTokenExpiresAt") as? Date == Self.renewed.expiresAt)
+        #expect(model.ynabSignInState == .signedIn(expiresAt: Self.renewed.expiresAt))
+    }
+
+    @Test func realRefreshSendsTheRenewedTokenToYNAB() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        let relay = FakeRelay(result: .success(Self.renewed))
+        // 404 ends the refresh without retries, after YNAB has seen the token.
+        let transport = RecordingTransport(ynabStatusCode: 404)
+        let model = makeModel(credentials: credentials, transport: transport, relay: relay)
+        model.upToken = "up-placeholder"
+        model.settings.ynabPlanID = "plan"
+        model.settings.ynabAccountID = "account"
+
+        await model.refresh()
+
+        #expect(relay.refreshCalls.count == 1)
+        #expect(!transport.ynabTokens.isEmpty)
+        #expect(transport.ynabTokens.allSatisfy { $0 == "new-access" })
+    }
+
+    @Test func tokenWithMoreThanAMinuteLeftIsNotRenewed() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 600), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let model = makeModel(credentials: credentials, relay: relay, fixtureRefresh: {})
+
+        await model.refresh()
+
+        #expect(relay.refreshCalls.isEmpty)
+        #expect(model.ynabToken == "old-access")
+    }
+
+    @Test func tokenWithUnderAMinuteLeftIsRenewed() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 30), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let model = makeModel(credentials: credentials, relay: relay, fixtureRefresh: {})
+
+        await model.refresh()
+
+        #expect(relay.refreshCalls.count == 1)
+        #expect(model.ynabToken == "new-access")
+    }
+
+    // Criterion 5
+    @Test func rejectedRenewalRemovesTheRefreshTokenAndAsksToSignIn() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        var refreshed = false
+        let model = makeModel(
+            credentials: credentials,
+            relay: FakeRelay(result: .failure(.rejected)),
+            fixtureRefresh: { refreshed = true }
+        )
+
+        await model.refresh()
+
+        #expect(!refreshed)
+        #expect(try credentials.value(for: .ynabRefreshToken) == nil)
+        #expect(!model.hasYNABRefreshToken)
+        #expect(model.ynabSignInState == .expired)
+        #expect(model.statusMessage == "Sign in to YNAB to continue.")
+        #expect(model.statusMessage == ReconcileViewModel.signInRequiredMessage)
+    }
+
+    // Criterion 6
+    @Test func unavailableRelayKeepsTheRefreshToken() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        let model = makeModel(credentials: credentials, relay: FakeRelay(result: .failure(.unavailable)), fixtureRefresh: {})
+
+        await model.refresh()
+
+        #expect(try credentials.value(for: .ynabRefreshToken) == "old-refresh")
+        #expect(try credentials.value(for: .ynabToken) == "old-access")
+        #expect(model.hasYNABRefreshToken)
+        #expect(model.statusMessage == "Couldn't renew the YNAB sign-in. Check your connection and try again.")
+    }
+
+    // Criterion 7
+    @Test func overlappingCallsShareOneRenewal() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        let relay = FakeRelay(result: .success(Self.renewed), isHeld: true)
+        let model = makeModel(
+            credentials: credentials,
+            relay: relay,
+            makeYNABClient: { TokenCheckingYNABClient(token: $0, acceptedToken: "new-access") }
+        )
+
+        let first = Task { try await model.pickerOptions(for: .ynabPlan) }
+        let second = Task { try await model.pickerOptions(for: .ynabPlan) }
+        // Let both calls reach the point where they wait for a token.
+        while relay.refreshCalls.isEmpty { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        relay.release()
+
+        #expect(try await first.value.map(\.id) == ["plan"])
+        #expect(try await second.value.map(\.id) == ["plan"])
+        #expect(relay.refreshCalls.count == 1)
+    }
+
+    // Criterion 9
+    @Test func sessionWithoutARefreshTokenBehavesAsBefore() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
+        let credentials = MemoryCredentialStore()
+        try credentials.save("old-access", for: .ynabToken)
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let transport = RecordingTransport(ynabStatusCode: 401)
+        let model = makeModel(credentials: credentials, transport: transport, relay: relay)
+        configure(model)
+        model.ynabToken = "old-access"
+        #expect(model.ynabSignInState == .expired)
+
+        await model.refresh()
+        #expect(model.statusMessage == "Sign in to YNAB to continue.")
+
+        // A pasted token with no expiry is used as it is; a 401 still asks to sign in.
+        model.ynabToken = "personal-token"
+        #expect(model.saveSettings())
+        #expect(model.ynabSignInState == .signedIn(expiresAt: nil))
+        await model.refresh()
+
+        #expect(relay.refreshCalls.isEmpty)
+        #expect(transport.ynabTokens.allSatisfy { $0 == "personal-token" })
+        #expect(model.ynabSignInState == .expired)
+        #expect(model.statusMessage == "Sign in to YNAB to continue.")
+    }
+
+    @Test func unauthorizedYNABRequestRenewsOnceAndRetries() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // The access token has not expired yet, but YNAB rejects it.
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 3600), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let model = makeModel(
+            credentials: credentials,
+            relay: relay,
+            makeYNABClient: { TokenCheckingYNABClient(token: $0, acceptedToken: "new-access") }
+        )
+
+        let options = try await model.pickerOptions(for: .ynabPlan)
+
+        #expect(options.map(\.id) == ["plan"])
+        #expect(relay.refreshCalls.count == 1)
+        #expect(try credentials.value(for: .ynabToken) == "new-access")
+    }
+
+    @Test func unauthorizedRefreshRenewsOnceAndRetries() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 3600), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        // The old token gets 401; the renewed one reaches YNAB and gets 404, ending the refresh.
+        let transport = RecordingTransport(ynabStatusCode: 404) { $0 == "old-access" ? 401 : 404 }
+        let model = makeModel(credentials: credentials, transport: transport, relay: relay)
+        model.upToken = "up-placeholder"
+        model.settings.ynabPlanID = "plan"
+        model.settings.ynabAccountID = "account"
+
+        await model.refresh()
+
+        #expect(relay.refreshCalls.count == 1)
+        #expect(transport.ynabTokens.contains("old-access"))
+        #expect(transport.ynabTokens.contains("new-access"))
+        #expect(model.statusMessage == "The YNAB plan or account could not be found. Check Settings.")
+        #expect(model.hasYNABRefreshToken)
+    }
+
+    @Test func secondUnauthorizedAfterRenewalAsksToSignIn() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 3600), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let model = makeModel(
+            credentials: credentials,
+            relay: relay,
+            makeYNABClient: { TokenCheckingYNABClient(token: $0, acceptedToken: "never") }
+        )
+
+        await #expect(throws: SetupError(message: "Sign in to YNAB to continue.", isRetryable: false)) {
+            try await model.pickerOptions(for: .ynabPlan)
+        }
+        #expect(relay.refreshCalls.count == 1)
+        #expect(model.ynabSignInState == .expired)
+    }
+
+    @Test func unauthorizedSendIsNotRetriedAndLeavesThePushedLogAlone() async throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let credentials = try expiredRenewableSession()
+        defaults.set(Date(timeIntervalSinceNow: 3600), forKey: "ynabTokenExpiresAt")
+        let relay = FakeRelay(result: .success(Self.renewed))
+        let transport = RecordingTransport(ynabStatusCode: 401)
+        let pushedLog = MemoryPushedLogStorage()
+        let model = makeModel(credentials: credentials, transport: transport, relay: relay, pushedLogStorage: pushedLog)
+        model.installSampleData()
+        let row = try #require(model.actionGroups.flatMap(\.rows).first { $0.isSendable })
+        let category = try #require(model.categories.flatMap(\.categories).first)
+        model.setCategory(category, for: row)
+        model.prepareReview()
+        #expect(model.review != nil)
+        #expect(!model.settings.dryRun)
+
+        await model.confirmSend()
+
+        #expect(transport.ynabTokens == ["old-access"])
+        #expect(relay.refreshCalls.isEmpty)
+        #expect(model.sendResultMessage == "YNAB sign-in needed renewing. Nothing was sent. Try again.")
+        #expect(model.pushedLog.isEmpty)
+        // The next attempt renews first.
+        guard case .signedIn = model.ynabSignInState else {
+            Issue.record("A renewable session should stay signed in")
+            return
+        }
+        #expect(model.ynabTokenExpiresAt == .distantPast)
+    }
+
+    // MARK: Relay client
+
+    /// Answers every request with one status and body, and records the request.
+    private final class StubTransport: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests: [URLRequest] = []
+        let statusCode: Int
+        let body: String
+
+        init(statusCode: Int, body: String = "{}") {
+            self.statusCode = statusCode
+            self.body = body
+        }
+
+        var lastRequest: URLRequest? {
+            lock.withLock { requests.last }
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            lock.withLock { requests.append(request) }
+            let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
+    }
+
+    private struct FailingTransport: HTTPTransport {
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    @Test func relayPostsJSONAndReadsTokens() async throws {
+        let transport = StubTransport(
+            statusCode: 200,
+            body: #"{"access_token":"a","refresh_token":"r","expires_in":7200}"#
+        )
+        let relay = YNABTokenRelay(baseURL: URL(string: "https://relay.example")!, transport: transport)
+        let before = Date()
+
+        let tokens = try await relay.refresh(refreshToken: "r0")
+
+        #expect(tokens.accessToken == "a")
+        #expect(tokens.refreshToken == "r")
+        #expect(tokens.expiresAt >= before.addingTimeInterval(7200))
+        let request = try #require(transport.lastRequest)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://relay.example/refresh")
+        let body = try JSONDecoder().decode([String: String].self, from: try #require(request.httpBody))
+        #expect(body == ["refresh_token": "r0"])
+
+        _ = try await relay.exchange(code: "c", codeVerifier: "v")
+        let exchange = try #require(transport.lastRequest)
+        #expect(exchange.url?.absoluteString == "https://relay.example/token")
+        let exchangeBody = try JSONDecoder().decode([String: String].self, from: try #require(exchange.httpBody))
+        #expect(exchangeBody == ["code": "c", "code_verifier": "v"])
+    }
+
+    @Test func relayMapsFailures() async {
+        let base = URL(string: "https://relay.example")!
+        for status in [400, 401] {
+            let relay = YNABTokenRelay(baseURL: base, transport: StubTransport(statusCode: status))
+            await #expect(throws: YNABRelayError.rejected) { try await relay.refresh(refreshToken: "r") }
+        }
+        for status in [403, 500, 502] {
+            let relay = YNABTokenRelay(baseURL: base, transport: StubTransport(statusCode: status))
+            await #expect(throws: YNABRelayError.unavailable) { try await relay.refresh(refreshToken: "r") }
+        }
+        for body in [
+            "not json",
+            #"{"access_token":"","refresh_token":"r","expires_in":7200}"#,
+            #"{"access_token":"a","expires_in":7200}"#,
+            #"{"access_token":"a","refresh_token":"r","expires_in":0}"#
+        ] {
+            let relay = YNABTokenRelay(baseURL: base, transport: StubTransport(statusCode: 200, body: body))
+            await #expect(throws: YNABRelayError.unavailable) { try await relay.refresh(refreshToken: "r") }
+        }
+        let offline = YNABTokenRelay(baseURL: base, transport: FailingTransport())
+        await #expect(throws: YNABRelayError.unavailable) { try await offline.exchange(code: "c", codeVerifier: "v") }
     }
 }
 

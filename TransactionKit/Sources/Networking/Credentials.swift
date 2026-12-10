@@ -4,6 +4,7 @@ import Security
 public enum Credential: String, CaseIterable, Sendable {
     case upToken = "up-token"
     case ynabToken = "ynab-token"
+    case ynabRefreshToken = "ynab-refresh-token"
 }
 
 public protocol CredentialStore: Sendable {

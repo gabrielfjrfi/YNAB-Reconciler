@@ -175,8 +175,10 @@ struct SendReview: Identifiable, Equatable {
 
 enum YNABSignInState: Equatable {
     case signedOut
-    /// `expiresAt` is nil for a personal access token entered in a Debug build.
+    /// `expiresAt` is nil for a personal access token entered in a Debug build. With a refresh
+    /// token held the session stays signed in after `expiresAt`, because it renews itself.
     case signedIn(expiresAt: Date?)
+    /// A token is held, its expiry has passed, and there is no refresh token to renew it.
     case expired
 }
 
@@ -270,7 +272,24 @@ final class ReconcileViewModel {
         case ynabUnauthorized
     }
 
-    static let signInRequiredMessage = "Sign in to YNAB to continue."
+    /// Why a YNAB call could not get a usable access token.
+    private enum YNABTokenFailure: Error {
+        /// No token, an expired one with nothing to renew it, or the relay rejected the renewal.
+        case signInRequired
+        /// The relay or YNAB could not be reached; everything is kept for the next attempt.
+        case renewalUnavailable
+
+        var message: String {
+            switch self {
+            case .signInRequired: ReconcileViewModel.signInRequiredMessage
+            case .renewalUnavailable: ReconcileViewModel.renewalUnavailableMessage
+            }
+        }
+    }
+
+    nonisolated static let signInRequiredMessage = "Sign in to YNAB to continue."
+    nonisolated static let renewalUnavailableMessage = "Couldn't renew the YNAB sign-in. Check your connection and try again."
+    nonisolated static let sendNeededRenewalMessage = "YNAB sign-in needed renewing. Nothing was sent. Try again."
 
     private enum DefaultsKey {
         static let startDate = "reconcileStartDate"
@@ -317,6 +336,8 @@ final class ReconcileViewModel {
     private(set) var reconciledStartDate: Date?
     /// When the OAuth token stops working; nil for a personal access token.
     private(set) var ynabTokenExpiresAt: Date?
+    /// Renews the access token through the relay. Lives in the Keychain, never in `UserDefaults`.
+    private var ynabRefreshToken = ""
     /// Display names for the selected plan and accounts; IDs stay in `settings`.
     private(set) var ynabPlanName: String?
     private(set) var ynabAccountName: String?
@@ -336,10 +357,15 @@ final class ReconcileViewModel {
     private let pushedLogStorage: any PushedLogStorage
     private let transport: any HTTPTransport
     private let authenticator: any YNABAuthenticating
+    private let tokenRelay: any YNABTokenRelaying
+    /// The Face ID or passcode check before sending. Tests replace it; the app never does.
+    private let confirmOwner: @MainActor () async throws -> Bool
     private let makeUpClient: @Sendable (String) -> any UpClientProtocol
     private let makeYNABClient: @Sendable (String) -> any YNABClientProtocol
     @ObservationIgnored private var refreshTask: Task<RefreshOutput, Error>?
     @ObservationIgnored private var refreshID: UUID?
+    /// The renewal in flight, shared by every YNAB call that needs a token meanwhile.
+    @ObservationIgnored private var ynabRenewal: Task<Result<String, YNABTokenFailure>, Never>?
 
     init(
         defaults: UserDefaults = .standard,
@@ -347,6 +373,8 @@ final class ReconcileViewModel {
         pushedLogStorage: (any PushedLogStorage)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
         authenticator: (any YNABAuthenticating)? = nil,
+        tokenRelay: (any YNABTokenRelaying)? = nil,
+        confirmOwner: (@MainActor () async throws -> Bool)? = nil,
         makeUpClient: (@Sendable (String) -> any UpClientProtocol)? = nil,
         makeYNABClient: (@Sendable (String) -> any YNABClientProtocol)? = nil,
         fixtureRefresh: (@MainActor () -> Void)? = nil,
@@ -358,7 +386,17 @@ final class ReconcileViewModel {
         accountSettings = AccountSettingsStore(defaults: defaults)
         self.fixtureRefresh = fixtureRefresh
         self.transport = transport
-        self.authenticator = authenticator ?? YNABAuthenticator()
+        let tokenRelay = tokenRelay ?? YNABTokenRelay()
+        self.tokenRelay = tokenRelay
+        self.authenticator = authenticator ?? YNABAuthenticator(relay: tokenRelay)
+        self.confirmOwner = confirmOwner ?? {
+            let context = LAContext()
+            context.localizedCancelTitle = String(localized: "Cancel")
+            return try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: String(localized: "Confirm sending these transactions to YNAB")
+            )
+        }
         // Setup and the Settings pickers use these; refresh and send build their own clients.
         self.makeUpClient = makeUpClient ?? { token in
             UpClient(token: token, httpClient: RetryingHTTPClient(transport: transport))
@@ -489,10 +527,15 @@ final class ReconcileViewModel {
 
     var ynabSignInState: YNABSignInState {
         guard !ynabToken.isEmpty else { return .signedOut }
-        if let ynabTokenExpiresAt, ynabTokenExpiresAt <= Date() {
+        if !hasYNABRefreshToken, let ynabTokenExpiresAt, ynabTokenExpiresAt <= Date() {
             return .expired
         }
         return .signedIn(expiresAt: ynabTokenExpiresAt)
+    }
+
+    /// True when the session renews itself, so Settings shows no expiry time.
+    var hasYNABRefreshToken: Bool {
+        !ynabRefreshToken.isEmpty
     }
 
     private var isSignedInToYNAB: Bool {
@@ -502,10 +545,8 @@ final class ReconcileViewModel {
 
     func signInToYNAB() async {
         do {
-            let session = try await authenticator.signIn()
-            try credentials.save(session.accessToken, for: .ynabToken)
-            ynabToken = session.accessToken
-            setYNABTokenExpiry(session.expiresAt)
+            let tokens = try await authenticator.signIn()
+            try saveYNABTokens(tokens)
             statusMessage = nil
         } catch YNABAuthError.cancelled {
             // Closing the sheet is a choice, not a failure.
@@ -514,11 +555,13 @@ final class ReconcileViewModel {
         }
     }
 
-    /// Removes the YNAB token and its expiry. Plan and account IDs stay.
+    /// Removes the YNAB tokens and the expiry. Plan and account IDs stay.
     func signOutOfYNAB() {
         do {
             try credentials.remove(.ynabToken)
+            try credentials.remove(.ynabRefreshToken)
             ynabToken = ""
+            ynabRefreshToken = ""
             setYNABTokenExpiry(nil)
         } catch {
             statusMessage = "Credentials could not be saved securely."
@@ -534,9 +577,76 @@ final class ReconcileViewModel {
         }
     }
 
-    /// YNAB rejected the token: the session reads as expired until the next sign-in.
+    /// YNAB rejected the token: the session reads as expired until the next sign-in, or, with a
+    /// refresh token held, the next YNAB call renews it.
     private func markYNABSessionExpired() {
         setYNABTokenExpiry(.distantPast)
+    }
+
+    /// Stores tokens from a sign-in or a renewal. YNAB may rotate the refresh token, so both are saved.
+    private func saveYNABTokens(_ tokens: YNABTokens) throws {
+        try credentials.save(tokens.accessToken, for: .ynabToken)
+        try credentials.save(tokens.refreshToken, for: .ynabRefreshToken)
+        ynabToken = tokens.accessToken
+        ynabRefreshToken = tokens.refreshToken
+        setYNABTokenExpiry(tokens.expiresAt)
+    }
+
+    /// A 401 from YNAB that renewing cannot fix: forget the refresh token and expire the
+    /// session, so the sign-in prompt appears as it did before refresh tokens.
+    private func endRenewableYNABSession() {
+        try? credentials.remove(.ynabRefreshToken)
+        ynabRefreshToken = ""
+        markYNABSessionExpired()
+    }
+
+    /// The access token every YNAB call uses. A token with more than 60 seconds left, or with no
+    /// recorded expiry (a Debug pasted token), is returned as it is; otherwise the refresh token
+    /// renews it through the relay. Overlapping calls share one renewal.
+    ///
+    /// `rejectedToken` is a token YNAB just answered 401 to: it is renewed whatever its expiry,
+    /// unless another call has already replaced it.
+    private func validYNABToken(replacing rejectedToken: String? = nil) async throws(YNABTokenFailure) -> String {
+        guard !ynabToken.isEmpty else { throw .signInRequired }
+        if let rejectedToken {
+            if ynabToken != rejectedToken, ynabRenewal == nil { return ynabToken }
+        } else {
+            guard let ynabTokenExpiresAt, ynabTokenExpiresAt.timeIntervalSinceNow <= 60 else {
+                return ynabToken
+            }
+        }
+        if ynabRenewal == nil {
+            guard hasYNABRefreshToken else {
+                // As before refresh tokens: usable until it expires, then sign in again.
+                if rejectedToken == nil, let ynabTokenExpiresAt, ynabTokenExpiresAt > Date() {
+                    return ynabToken
+                }
+                throw .signInRequired
+            }
+            let refreshToken = ynabRefreshToken
+            let relay = tokenRelay
+            ynabRenewal = Task {
+                defer { ynabRenewal = nil }
+                let tokens: YNABTokens
+                do {
+                    tokens = try await relay.refresh(refreshToken: refreshToken)
+                } catch YNABRelayError.rejected {
+                    endRenewableYNABSession()
+                    return .failure(.signInRequired)
+                } catch {
+                    return .failure(.renewalUnavailable)
+                }
+                // If the Keychain fails, the new tokens still serve this launch from memory.
+                try? credentials.save(tokens.accessToken, for: .ynabToken)
+                try? credentials.save(tokens.refreshToken, for: .ynabRefreshToken)
+                ynabToken = tokens.accessToken
+                ynabRefreshToken = tokens.refreshToken
+                setYNABTokenExpiry(tokens.expiresAt)
+                return .success(tokens.accessToken)
+            }
+        }
+        guard let renewal = ynabRenewal else { throw .signInRequired }
+        return try await renewal.value.get()
     }
 
     // MARK: Guided setup
@@ -727,20 +837,41 @@ final class ReconcileViewModel {
         }
     }
 
-    /// Runs a YNAB list request. A rejected token expires the session, as in refresh.
+    /// Runs a YNAB list request. A rejected token is renewed once when a refresh token is
+    /// held; otherwise it expires the session, as in refresh.
     private func ynabRequest<T>(
         _ operation: (any YNABClientProtocol) async throws -> T
     ) async throws(SetupError) -> T {
         guard isSignedInToYNAB else {
             throw SetupError(message: Self.signInRequiredMessage, isRetryable: false)
         }
+        var token = try await setupToken()
+        var mayRenew = true
+        while true {
+            do {
+                return try await operation(makeYNABClient(token))
+            } catch NetworkError.invalidToken where mayRenew && hasYNABRefreshToken {
+                mayRenew = false
+                token = try await setupToken(replacing: token)
+            } catch NetworkError.invalidToken {
+                if hasYNABRefreshToken {
+                    endRenewableYNABSession()
+                } else {
+                    markYNABSessionExpired()
+                }
+                throw SetupError(message: Self.signInRequiredMessage, isRetryable: false)
+            } catch {
+                throw Self.setupError(for: error)
+            }
+        }
+    }
+
+    /// `validYNABToken` with its failure worded for setup and the Settings pickers.
+    private func setupToken(replacing rejectedToken: String? = nil) async throws(SetupError) -> String {
         do {
-            return try await operation(makeYNABClient(ynabToken))
-        } catch NetworkError.invalidToken {
-            markYNABSessionExpired()
-            throw SetupError(message: Self.signInRequiredMessage, isRetryable: false)
+            return try await validYNABToken(replacing: rejectedToken)
         } catch {
-            throw Self.setupError(for: error)
+            throw SetupError(message: error.message, isRetryable: error == .renewalUnavailable)
         }
     }
 
@@ -780,6 +911,14 @@ final class ReconcileViewModel {
             return
         }
         if let fixtureRefresh {
+            // Fixture models hold a token with no expiry, so this only renews under
+            // `-FakeExpiredYNABSession`, against its fake relay.
+            do {
+                _ = try await validYNABToken()
+            } catch {
+                markRefreshFailed(error.message)
+                return
+            }
             fixtureRefresh()
             return
         }
@@ -805,8 +944,20 @@ final class ReconcileViewModel {
             }
         }
 
+        var ynabToken: String
+        do {
+            ynabToken = try await validYNABToken()
+        } catch {
+            markRefreshFailed(error.message)
+            return
+        }
+        // Cancel during a renewal has no task to stop yet; honour it here.
+        guard refreshID == operationID, refreshProgress != .cancelling else {
+            statusMessage = nil
+            return
+        }
+
         let upToken = self.upToken
-        let ynabToken = self.ynabToken
         let planID = settings.ynabPlanID
         let accountID = settings.ynabAccountID
         let upAccountID = settings.upAccountID.isEmpty ? nil : settings.upAccountID
@@ -818,54 +969,76 @@ final class ReconcileViewModel {
         let progress: @Sendable (RefreshProgress) async -> Void = { [weak self] value in
             await self?.setRefreshProgress(value, operationID: operationID)
         }
-        let task = Task.detached(priority: .userInitiated) {
-            try await Self.performRefresh(
-                upToken: upToken,
-                ynabToken: ynabToken,
-                planID: planID,
-                accountID: accountID,
-                upAccountID: upAccountID,
-                since: since,
-                timeZone: timeZone,
-                parameters: parameters,
-                transport: transport,
-                progress: progress
-            )
-        }
-        refreshTask = task
-        do {
-            let output = try await task.value
-            guard refreshID == operationID else { return }
-            upTransactions = output.up
-            ynabTransactions = output.ynab
-            categories = output.categories
-            payees = output.payees
-            accountBalances = output.accountBalances
-            installReconciliation(output.reconciliation)
-            lastRefreshHadNoDiscrepancies = hasNoDiscrepancies
-            lastRefreshDate = Date()
-            reconciledStartDate = startDate
-            defaults.set(lastRefreshDate, forKey: DefaultsKey.lastRefresh)
-            statusMessage = nil
-        } catch is CancellationError {
-            statusMessage = nil
-        } catch RefreshFailure.overallTimeout {
-            markRefreshFailed("Refresh stopped after 3 minutes. Try a more recent start date or try again.")
-        } catch NetworkError.timedOut {
-            markRefreshFailed("A request timed out after 30 seconds. Check your connection and try again.")
-        } catch RefreshFailure.ynabUnauthorized {
-            markYNABSessionExpired()
-            markRefreshFailed(Self.signInRequiredMessage)
-        } catch NetworkError.paginationLoop {
-            markRefreshFailed("Up returned a repeated pagination link. Refresh stopped to prevent an infinite loop.")
-        } catch NetworkError.invalidToken {
-            markRefreshFailed("An API token is invalid or has been revoked. Check Settings.")
-        } catch NetworkError.wrongPlanOrAccount {
-            markRefreshFailed("The YNAB plan or account could not be found. Check Settings.")
-        } catch NetworkError.rateLimited {
-            markRefreshFailed("The service is rate limited. Try refreshing later.")
-        } catch {
-            markRefreshFailed("Refresh failed. Try again in a moment.")
+        // A 401 with a refresh token held renews the token and runs the refresh once more.
+        var mayRenew = true
+        while true {
+            let task = Task.detached(priority: .userInitiated) { [ynabToken] in
+                try await Self.performRefresh(
+                    upToken: upToken,
+                    ynabToken: ynabToken,
+                    planID: planID,
+                    accountID: accountID,
+                    upAccountID: upAccountID,
+                    since: since,
+                    timeZone: timeZone,
+                    parameters: parameters,
+                    transport: transport,
+                    progress: progress
+                )
+            }
+            refreshTask = task
+            do {
+                let output = try await task.value
+                guard refreshID == operationID else { return }
+                upTransactions = output.up
+                ynabTransactions = output.ynab
+                categories = output.categories
+                payees = output.payees
+                accountBalances = output.accountBalances
+                installReconciliation(output.reconciliation)
+                lastRefreshHadNoDiscrepancies = hasNoDiscrepancies
+                lastRefreshDate = Date()
+                reconciledStartDate = startDate
+                defaults.set(lastRefreshDate, forKey: DefaultsKey.lastRefresh)
+                statusMessage = nil
+            } catch is CancellationError {
+                statusMessage = nil
+            } catch RefreshFailure.ynabUnauthorized where mayRenew && hasYNABRefreshToken {
+                mayRenew = false
+                do {
+                    ynabToken = try await validYNABToken(replacing: ynabToken)
+                } catch {
+                    markRefreshFailed(error.message)
+                    return
+                }
+                guard refreshID == operationID, refreshProgress != .cancelling else {
+                    statusMessage = nil
+                    return
+                }
+                continue
+            } catch RefreshFailure.overallTimeout {
+                markRefreshFailed("Refresh stopped after 3 minutes. Try a more recent start date or try again.")
+            } catch NetworkError.timedOut {
+                markRefreshFailed("A request timed out after 30 seconds. Check your connection and try again.")
+            } catch RefreshFailure.ynabUnauthorized {
+                if hasYNABRefreshToken {
+                    endRenewableYNABSession()
+                } else {
+                    markYNABSessionExpired()
+                }
+                markRefreshFailed(Self.signInRequiredMessage)
+            } catch NetworkError.paginationLoop {
+                markRefreshFailed("Up returned a repeated pagination link. Refresh stopped to prevent an infinite loop.")
+            } catch NetworkError.invalidToken {
+                markRefreshFailed("An API token is invalid or has been revoked. Check Settings.")
+            } catch NetworkError.wrongPlanOrAccount {
+                markRefreshFailed("The YNAB plan or account could not be found. Check Settings.")
+            } catch NetworkError.rateLimited {
+                markRefreshFailed("The service is rate limited. Try refreshing later.")
+            } catch {
+                markRefreshFailed("Refresh failed. Try again in a moment.")
+            }
+            return
         }
     }
 
@@ -1079,13 +1252,16 @@ final class ReconcileViewModel {
         }
         isSending = true
         defer { isSending = false }
+        let ynabToken: String
         do {
-            let context = LAContext()
-            context.localizedCancelTitle = String(localized: "Cancel")
-            let authenticated = try await context.evaluatePolicy(
-                .deviceOwnerAuthentication,
-                localizedReason: String(localized: "Confirm sending these transactions to YNAB")
-            )
+            ynabToken = try await validYNABToken()
+        } catch {
+            statusMessage = error.message
+            sendResultMessage = error.message
+            return
+        }
+        do {
+            let authenticated = try await confirmOwner()
             guard authenticated else {
                 sendResultMessage = "Authentication failed. Nothing was sent."
                 return
@@ -1117,9 +1293,11 @@ final class ReconcileViewModel {
         } catch is LAError {
             sendResultMessage = "Authentication failed. Nothing was sent."
         } catch NetworkError.invalidToken {
+            // Never retried: the next attempt renews, after the person confirms again.
             markYNABSessionExpired()
-            statusMessage = Self.signInRequiredMessage
-            sendResultMessage = Self.signInRequiredMessage
+            let message = hasYNABRefreshToken ? Self.sendNeededRenewalMessage : Self.signInRequiredMessage
+            statusMessage = message
+            sendResultMessage = message
         } catch NetworkError.wrongPlanOrAccount {
             sendResultMessage = "The YNAB plan or account could not be found."
         } catch {
@@ -1393,6 +1571,7 @@ final class ReconcileViewModel {
         do {
             upToken = try credentials.value(for: .upToken) ?? ""
             ynabToken = try credentials.value(for: .ynabToken) ?? ""
+            ynabRefreshToken = try credentials.value(for: .ynabRefreshToken) ?? ""
         } catch {
             statusMessage = "Stored credentials could not be read."
         }

@@ -21,19 +21,26 @@ extension ReconcileViewModel {
     /// installs the edge fixtures (or fails, when `refreshFails` is set). It never touches
     /// the real defaults, Keychain, pushed log or network. It is signed in to YNAB with a
     /// placeholder token, so it never asks to sign in. With `sessionExpired`, results are on
-    /// screen from launch and the YNAB session has already expired.
-    static func fixtureLaunch(refreshFails: Bool, sessionExpired: Bool = false) -> ReconcileViewModel {
+    /// screen from launch and the YNAB session has already expired. With
+    /// `fakeExpiredYNABSession`, the access token has expired but a refresh token renews it
+    /// through a fake relay; otherwise the relay is never contacted.
+    static func fixtureLaunch(
+        refreshFails: Bool,
+        sessionExpired: Bool = false,
+        fakeExpiredYNABSession: Bool = false
+    ) -> ReconcileViewModel {
         let suiteName = "FixtureLaunch"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        if sessionExpired {
+        if sessionExpired || fakeExpiredYNABSession {
             defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
         }
         let box = FixtureModelBox()
         let model = ReconcileViewModel(
             defaults: defaults,
-            credentials: PreviewCredentialStore(),
+            credentials: fakeExpiredYNABSession ? FakeExpiredSessionCredentialStore() : PreviewCredentialStore(),
             pushedLogStorage: MemoryPushedLogStorage(),
+            tokenRelay: fakeExpiredYNABSession ? FakeYNABTokenRelay() : OfflineTokenRelay(),
             fixtureRefresh: { [box] in
                 guard let model = box.model else { return }
                 if refreshFails {

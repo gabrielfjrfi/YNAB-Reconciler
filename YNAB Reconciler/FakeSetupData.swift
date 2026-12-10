@@ -28,6 +28,7 @@ extension ReconcileViewModel {
             credentials: credentials,
             pushedLogStorage: MemoryPushedLogStorage(),
             authenticator: FakeSetupAuthenticator(),
+            tokenRelay: FakeYNABTokenRelay(),
             makeUpClient: { FakeSetupUpClient(token: $0) },
             makeYNABClient: { _ in FakeSetupYNABClient() },
             fixtureRefresh: { [box] in
@@ -48,8 +49,12 @@ private final class FakeSetupModelBox {
 }
 
 private struct FakeSetupAuthenticator: YNABAuthenticating {
-    func signIn() async throws -> YNABSession {
-        YNABSession(accessToken: "fake-ynab-token", expiresAt: Date(timeIntervalSinceNow: 7200))
+    func signIn() async throws -> YNABTokens {
+        YNABTokens(
+            accessToken: "fake-ynab-token",
+            refreshToken: "fake-ynab-refresh-token",
+            expiresAt: Date(timeIntervalSinceNow: 7200)
+        )
     }
 }
 

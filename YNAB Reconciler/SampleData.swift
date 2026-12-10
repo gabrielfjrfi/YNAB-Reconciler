@@ -24,6 +24,7 @@ extension ReconcileViewModel {
             credentials: SampleCredentialStore(),
             pushedLogStorage: MemoryPushedLogStorage(),
             transport: OfflineTransport(),
+            tokenRelay: OfflineTokenRelay(),
             fixtureRefresh: { [box] in
                 box.model?.installSampleModeData()
             },
@@ -151,6 +152,18 @@ private struct SampleCredentialStore: CredentialStore {
         credential == .ynabToken ? "sample-ynab-token" : nil
     }
     func remove(_ credential: Credential) throws {}
+}
+
+/// Refuses every exchange and renewal without contacting the relay. Used by sample mode and
+/// `-FixtureData`, which never renew a token.
+nonisolated struct OfflineTokenRelay: YNABTokenRelaying {
+    func exchange(code: String, codeVerifier: String) async throws(YNABRelayError) -> YNABTokens {
+        throw .unavailable
+    }
+
+    func refresh(refreshToken: String) async throws(YNABRelayError) -> YNABTokens {
+        throw .unavailable
+    }
 }
 
 /// Fails every request, so nothing in sample mode can reach Up or YNAB.
