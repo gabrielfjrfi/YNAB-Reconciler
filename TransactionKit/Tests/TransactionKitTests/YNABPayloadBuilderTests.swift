@@ -15,7 +15,7 @@ struct YNABPayloadBuilderTests {
 
         #expect(transaction.amount == -12_340)
         #expect(transaction.date.description == "2026-09-14")
-        #expect(transaction.memo == "Pushed by YNAB Reconciler iOS")
+        #expect(transaction.memo == "Added by Reconciler for YNAB")
         #expect(transaction.approved)
         #expect(transaction.cleared == "cleared")
 

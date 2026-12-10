@@ -187,8 +187,8 @@ struct StartDateTests {
 @MainActor
 struct AppLinksTests {
     @Test func privacyAndSupportURLs() {
-        #expect(AppLinks.privacy.absoluteString == "https://gabrielfjrfi.github.io/YNAB-Reconciler/privacy")
-        #expect(AppLinks.support.absoluteString == "https://github.com/gabrielfjrfi/YNAB-Reconciler/issues")
+        #expect(AppLinks.privacy.absoluteString == "https://gabrielfjrfi.github.io/Reconciler-for-YNAB/privacy")
+        #expect(AppLinks.support.absoluteString == "https://github.com/gabrielfjrfi/Reconciler-for-YNAB/issues")
     }
 }
 

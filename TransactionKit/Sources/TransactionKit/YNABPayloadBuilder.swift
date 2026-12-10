@@ -28,7 +28,7 @@ public struct YNABCreateTransaction: Codable, Equatable, Sendable {
         amount: Int,
         payeeName: String,
         categoryID: String,
-        memo: String = "Pushed by YNAB Reconciler iOS",
+        memo: String = "Added by Reconciler for YNAB",
         cleared: String,
         approved: Bool = true
     ) {

@@ -2,8 +2,8 @@ import SwiftUI
 
 /// External links shown in the app, kept in one place so other screens can reuse them.
 enum AppLinks {
-    static let privacy = URL(string: "https://gabrielfjrfi.github.io/YNAB-Reconciler/privacy")!
-    static let support = URL(string: "https://github.com/gabrielfjrfi/YNAB-Reconciler/issues")!
+    static let privacy = URL(string: "https://gabrielfjrfi.github.io/Reconciler-for-YNAB/privacy")!
+    static let support = URL(string: "https://github.com/gabrielfjrfi/Reconciler-for-YNAB/issues")!
 }
 
 struct AboutView: View {
@@ -18,7 +18,7 @@ struct AboutView: View {
         Form {
             Group {
                 Section {
-                    LabeledContent("App", value: "Reconciler")
+                    LabeledContent("App", value: "Reconciler for YNAB")
                     LabeledContent("Version", value: versionText)
                 }
 
