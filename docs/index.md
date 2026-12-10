@@ -17,8 +17,8 @@ lets you add the missing ones after you review them.
 ## Links
 
 - [Privacy policy](privacy)
-- [Support and feedback](https://github.com/gabrielfjrfi/YNAB-Reconciler/issues)
-- [Source code](https://github.com/gabrielfjrfi/YNAB-Reconciler)
+- [Support and feedback](https://github.com/gabrielfjrfi/Reconciler-for-YNAB/issues)
+- [Source code](https://github.com/gabrielfjrfi/Reconciler-for-YNAB)
 
 ---
 

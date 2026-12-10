@@ -113,4 +113,4 @@ will not apply to that user's data.
 ## 8. Contact
 
 Questions and requests regarding this policy may be submitted at
-<https://github.com/gabrielfjrfi/YNAB-Reconciler/issues>.
+<https://github.com/gabrielfjrfi/Reconciler-for-YNAB/issues>.
