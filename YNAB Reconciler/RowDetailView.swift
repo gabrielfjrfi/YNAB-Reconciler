@@ -45,7 +45,7 @@ struct RowDetailView: View {
 
                     Section("Cause") {
                         Text(causeDescription(amend))
-                        if case let .repaidHalf(repayment) = amend.cause {
+                        if let repayment = amend.cause.repayment {
                             LabeledContent("Repayment") {
                                 VStack(alignment: .trailing) {
                                     Text(verbatim: Money(cents: repayment.cents).dollars)
@@ -131,6 +131,9 @@ struct RowDetailView: View {
         case let .repaidHalf(repayment):
             let amount = Money(cents: repayment.cents).dollars
             return "Partner repaid half (\(amount) on \(repayment.date.description) from \(repayment.description))"
+        case let .repaidInFull(repayment):
+            let amount = Money(cents: repayment.cents).dollars
+            return "Partner repaid in full (\(amount) on \(repayment.date.description) from \(repayment.description)). Set this YNAB entry to $0.00 or delete it."
         }
     }
 
@@ -278,6 +281,16 @@ struct CategoryPickerView: View {
     }
 }
 
+private extension AmendCause {
+    /// The partner repayment behind a full-price correction, half or full.
+    var repayment: RepaymentInfo? {
+        switch self {
+        case let .repaidHalf(repayment), let .repaidInFull(repayment): repayment
+        case .typo, .settledDifferently: nil
+        }
+    }
+}
+
 #if DEBUG
 #Preview("Row detail") {
     let model = ReconcileViewModel.fixturePreview()
@@ -321,6 +334,12 @@ struct CategoryPickerView: View {
         RowDetailView(model: .fixturePreview(), row: .repaidHalfPreview())
     }
     .environment(\.dynamicTypeSize, .accessibility5)
+}
+
+#Preview("Correct amount · Repaid in full") {
+    NavigationStack {
+        RowDetailView(model: .fixturePreview(), row: .repaidInFullPreview())
+    }
 }
 
 #Preview("Check yourself") {

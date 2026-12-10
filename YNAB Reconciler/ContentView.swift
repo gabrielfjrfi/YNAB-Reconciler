@@ -28,6 +28,7 @@ struct ContentView: View {
             _model = State(initialValue: .fixtureLaunch(
                 refreshFails: arguments.contains("-FixtureRefreshFails"),
                 sessionExpired: arguments.contains("-FixtureSessionExpired"),
+                sessionExpiredEmpty: arguments.contains("-FixtureSessionExpiredEmpty"),
                 fakeExpiredYNABSession: arguments.contains("-FakeExpiredYNABSession")
             ))
             return

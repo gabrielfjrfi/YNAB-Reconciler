@@ -32,20 +32,7 @@ struct ReconcileView: View {
                                 .accessibilityLabel("Balance warning: \(warning)")
                         }
                     }
-                    if let message = model.statusMessage {
-                        Section {
-                            Label(message, systemImage: "info.circle")
-                                .foregroundStyle(.secondary)
-                            if message == ReconcileViewModel.signInRequiredMessage {
-                                Button("Sign in with YNAB") {
-                                    Task { await model.signInToYNAB() }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(AppTheme.standout)
-                                .foregroundStyle(.white)
-                            }
-                        }
-                    }
+                    StatusSection(model: model)
                     if model.hasRowsNeedingAction {
                         Section {
                             SendSelectionSummaryView(
@@ -80,15 +67,19 @@ struct ReconcileView: View {
                                     .fontWeight(.semibold)
                                 Text(model.readyCardDateLine)
                             }
-                            Text(model.needsSetup
-                                ? "Add credentials in Settings, then pull down to refresh."
-                                : "Pull down to refresh.")
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .padding(.top, 8)
+                            // The sign-in prompt below is the one instruction while it shows.
+                            if !model.showsYNABSignInPrompt {
+                                Text(model.needsSetup
+                                    ? "Add credentials in Settings, then pull down to refresh."
+                                    : "Pull down to refresh.")
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.top, 8)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical)
+                        StatusSection(model: model)
                     }
                 }
                 if let caption = model.startDateCaption {
@@ -153,6 +144,42 @@ struct ReconcileView: View {
             }
             .sheet(item: $model.review) { review in
                 ReviewSheet(model: model, review: review)
+            }
+        }
+    }
+}
+
+/// Refresh failures and the YNAB sign-in prompt. Shown both with results on screen and
+/// on the "Ready to reconcile" card, so a failed refresh is never silent.
+private struct StatusSection: View {
+    let model: ReconcileViewModel
+
+    var body: some View {
+        if model.showsYNABSignInPrompt {
+            Section {
+                if let message = model.statusMessage, message != ReconcileViewModel.signInRequiredMessage {
+                    Label(message, systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                }
+                Label(ReconcileViewModel.signInRequiredMessage, systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+                Button("Sign in with YNAB") {
+                    Task {
+                        await model.signInToYNAB()
+                        // A cancelled or failed sign-in leaves the state as it was: no refresh.
+                        if case .signedIn = model.ynabSignInState {
+                            await model.refresh()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AppTheme.standout)
+                .foregroundStyle(.white)
+            }
+        } else if let message = model.statusMessage {
+            Section {
+                Label(message, systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
             }
         }
     }

@@ -97,12 +97,15 @@ enum AmendCause: Equatable {
     case settledDifferently(heldCents: Int)
     /// A partner repaid half of a bill that YNAB holds at full price.
     case repaidHalf(RepaymentInfo)
+    /// A partner repaid the whole of a bill that YNAB holds at full price.
+    case repaidInFull(RepaymentInfo)
 
     var shortLabel: String {
         switch self {
         case .typo: "Probably a typo"
         case .settledDifferently: "Settled differently"
         case .repaidHalf: "Partner repaid half"
+        case .repaidInFull: "Partner repaid in full"
         }
     }
 }
@@ -531,6 +534,13 @@ final class ReconcileViewModel {
             return .expired
         }
         return .signedIn(expiresAt: ynabTokenExpiresAt)
+    }
+
+    /// True when the main screen should ask for a YNAB sign-in: setup is complete, this is
+    /// not sample mode, and either the session has expired or the last action asked for it.
+    var showsYNABSignInPrompt: Bool {
+        !isSampleMode && !needsSetup
+            && (ynabSignInState == .expired || statusMessage == Self.signInRequiredMessage)
     }
 
     /// True when the session renews itself, so Settings shows no expiry time.
@@ -1516,11 +1526,12 @@ final class ReconcileViewModel {
         let repayment = correction.repaymentID.flatMap(transaction(upID:))
         let cause: AmendCause
         if let repayment {
-            cause = .repaidHalf(RepaymentInfo(
+            let info = RepaymentInfo(
                 date: repayment.date,
                 description: repayment.description,
                 cents: repayment.money.cents
-            ))
+            )
+            cause = correction.upCents == 0 ? .repaidInFull(info) : .repaidHalf(info)
         } else if transaction.heldCents == correction.ynabCents {
             cause = .settledDifferently(heldCents: correction.ynabCents)
         } else {

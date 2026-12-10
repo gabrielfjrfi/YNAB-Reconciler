@@ -107,8 +107,9 @@ public struct AmountCorrection: Equatable, Sendable {
     public let ynabCents: Int
     public let upCents: Int
     public let deltaCents: Int
-    /// Set when the correction exists because a partner repaid half of a bill
-    /// that YNAB holds at the full price: `upCents` is then your share.
+    /// Set when the correction exists because a partner repaid a bill that
+    /// YNAB holds at the full price. For half (pass 4f), `upCents` is your
+    /// share; for a full repayment (pass 4r), `upCents == 0`.
     public var repaymentID: String? = nil
 }
 
@@ -327,15 +328,33 @@ public struct Reconciler: Sendable {
             checkCancellation: checkCancellation,
             progress: passProgress(.repayments, number: 5, reporter: progress)
         )
+        // Pass 4r: a partner repaid in full a bill YNAB already holds at the
+        // full price. It runs after pass 5 so an unentered bill of the same
+        // amount keeps priority; the YNAB row should go to 0.00.
+        let fullRepaidDeposits = repaid.remaining.filter { deposit in
+            let decision = parameters.splitDecisions[deposit.id]
+            return deposit.money.cents > 0
+                && isPartner(deposit, partners: parameters.partners)
+                && deposit.transactionType != "Refund"
+                && (decision == nil || decision == .automatic)
+                && (openBlockIDs.contains(deposit.id) || !blockIDs.contains(deposit.id))
+        }
+        let fullRepaid = matchFullyRepaidEntries(
+            deposits: fullRepaidDeposits,
+            matchedPairs: matchedPairs.filter { !fullPrice.usedIDs.contains($0.0.id) },
+            window: parameters.reimbursementWindow
+        )
+        shortlisted.blocks.removeAll { fullRepaid.usedIDs.contains($0.depositID) }
+
         let amended = try matchCorrections(
-            up: repaid.remaining,
+            up: repaid.remaining.filter { !fullRepaid.usedIDs.contains($0.id) },
             ynab: existing.remainingYNAB,
             days: parameters.amendDays,
             centsTolerance: parameters.amendToleranceCents,
             checkCancellation: checkCancellation,
             progress: passProgress(.corrections, number: 6, reporter: progress)
         )
-        let corrections = held.matches + fullPrice.matches + amended.matches
+        let corrections = held.matches + fullPrice.matches + fullRepaid.matches + amended.matches
 
         let blockDepositIDs = Set(shortlisted.blocks.map(\.depositID))
         let adds = amended.remainingUp
@@ -939,6 +958,56 @@ private extension Reconciler {
                 upID: candidate.purchase.id,
                 ynabCents: candidate.budget.money.cents,
                 upCents: candidate.purchase.money.cents + candidate.deposit.money.cents,
+                deltaCents: candidate.deposit.money.cents,
+                repaymentID: candidate.deposit.id
+            ))
+        }
+        return .init(matches: matches, usedIDs: used)
+    }
+
+    /// A partner repayment equal to the whole of a bill YNAB already holds at
+    /// the full price: the YNAB row should be corrected to 0.00.
+    func matchFullyRepaidEntries(
+        deposits: [UpTransaction],
+        matchedPairs: [(UpTransaction, YNABTransaction)],
+        window: Int
+    ) -> FullPriceResult {
+        struct Candidate {
+            let gap: Int
+            let purchase: UpTransaction
+            let budget: YNABTransaction
+            let deposit: UpTransaction
+        }
+        var candidates: [Candidate] = []
+        for deposit in deposits {
+            for (purchase, budget) in matchedPairs where purchase.money.cents < 0 {
+                guard deposit.money.cents == -purchase.money.cents else { continue }
+                let gap = abs(purchase.date.days(to: deposit.date))
+                guard gap <= window else { continue }
+                guard purchase.description.caseInsensitiveCompare(deposit.description) != .orderedSame else { continue }
+                if purchase.categoryID != nil, deposit.categoryID != nil,
+                   !sameCategory(purchase, deposit) {
+                    continue
+                }
+                candidates.append(.init(gap: gap, purchase: purchase, budget: budget, deposit: deposit))
+            }
+        }
+        candidates.sort {
+            if $0.gap != $1.gap { return $0.gap < $1.gap }
+            if $0.purchase.id != $1.purchase.id { return $0.purchase.id < $1.purchase.id }
+            return $0.deposit.id < $1.deposit.id
+        }
+        var used: Set<String> = []
+        var matches: [AmountCorrection] = []
+        for candidate in candidates {
+            guard !used.contains(candidate.purchase.id), !used.contains(candidate.deposit.id) else { continue }
+            used.insert(candidate.purchase.id)
+            used.insert(candidate.deposit.id)
+            matches.append(.init(
+                ynabID: candidate.budget.id,
+                upID: candidate.purchase.id,
+                ynabCents: candidate.budget.money.cents,
+                upCents: 0,
                 deltaCents: candidate.deposit.money.cents,
                 repaymentID: candidate.deposit.id
             ))

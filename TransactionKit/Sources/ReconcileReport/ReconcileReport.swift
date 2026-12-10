@@ -249,7 +249,11 @@ struct Report {
             out.append("  YNAB " + ynabLine(amend.ynabID))
             if let repaymentID = amend.repaymentID {
                 out.append("  Paid " + upLine(repaymentID))
-                out.append("       repaid half: change YNAB from \(money(amend.ynabCents)) to \(money(amend.upCents))")
+                if amend.upCents == 0 {
+                    out.append("       repaid in full: change YNAB from \(money(amend.ynabCents)) to 0.00, or delete it")
+                } else {
+                    out.append("       repaid half: change YNAB from \(money(amend.ynabCents)) to \(money(amend.upCents))")
+                }
             } else if let held = upByID[amend.upID]?.heldCents, held == amend.ynabCents {
                 out.append("       entered while pending at \(money(held)); settled at \(money(amend.upCents))")
             } else {

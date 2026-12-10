@@ -92,6 +92,73 @@ struct EngineRulesTests {
         #expect(result.totals.identityHolds)
     }
 
+    @Test("A partner repaying the whole of an entered bill sets the YNAB row to zero")
+    func fullRepaymentOfEnteredBill() throws {
+        let up = try upTransactions([
+            bank("bill", "Online Shop", -2399, "2026-11-05"),
+            bank("repay", "$partner", 2399, "2026-11-09")
+        ])
+        let ynab = try ynabTransactions([budget("y-bill", "Online Shop", -23990, "2026-11-05")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        let correction = try #require(result.amends.first)
+        #expect(result.amends.count == 1)
+        #expect(correction.ynabID == "y-bill")
+        #expect(correction.upID == "bill")
+        #expect(correction.repaymentID == "repay")
+        #expect(correction.ynabCents == -2399)
+        #expect(correction.upCents == 0)
+        #expect(correction.deltaCents == 2399)
+        #expect(result.matched.contains { $0.upID == "bill" && $0.ynabID == "y-bill" })
+        #expect(result.adds.isEmpty)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("An unentered bill keeps priority over a full repayment of an entered one")
+    func unenteredBillWinsOverFullRepayment() throws {
+        let up = try upTransactions([
+            bank("bill", "Online Shop", -2399, "2026-11-05"),
+            bank("cinema", "Cinema", -2399, "2026-11-08"),
+            bank("repay", "$partner", 2399, "2026-11-09")
+        ])
+        let ynab = try ynabTransactions([budget("y-bill", "Online Shop", -23990, "2026-11-05")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.repaid.count == 1)
+        #expect(result.repaid.first?.purchaseID == "cinema")
+        #expect(result.repaid.first?.creditID == "repay")
+        #expect(result.amends.isEmpty)
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("A full repayment of an entered bill needs agreeing categories")
+    func fullRepaymentNeedsSameCategory() throws {
+        let up = try upTransactions([
+            bank("bill", "Online Shop", -2399, "2026-11-05", category: "technology"),
+            bank("repay", "$partner", 2399, "2026-11-09", category: "restaurants-and-cafes")
+        ])
+        let ynab = try ynabTransactions([budget("y-bill", "Online Shop", -23990, "2026-11-05")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.amends.isEmpty)
+        #expect(result.adds.map(\.upID) == ["repay"])
+        #expect(result.totals.identityHolds)
+    }
+
+    @Test("Only a partner can repay the whole of an entered bill")
+    func fullRepaymentOfEnteredBillNeedsPartner() throws {
+        let up = try upTransactions([
+            bank("bill", "Online Shop", -2399, "2026-11-05"),
+            bank("saver", "Transfer from Holiday", 2399, "2026-11-09")
+        ])
+        let ynab = try ynabTransactions([budget("y-bill", "Online Shop", -23990, "2026-11-05")])
+        let result = Reconciler().reconcile(up: up, ynab: ynab, parameters: .init(partners: ["$partner"]))
+
+        #expect(result.amends.isEmpty)
+        #expect(result.adds.map(\.upID) == ["saver"])
+        #expect(result.totals.identityHolds)
+    }
+
     @Test("A hold that settles for another amount corrects the pending entry")
     func heldAmountSettledDifferently() throws {
         let up = try upTransactions([
@@ -127,11 +194,13 @@ struct EngineRulesTests {
         _ description: String,
         _ cents: Int,
         _ day: String,
-        heldCents: Int? = nil
+        heldCents: Int? = nil,
+        category: String? = nil
     ) -> String {
         let hold = heldCents.map { #","holdInfo":{"amount":{"valueInBaseUnits":\#($0)}}"# } ?? ""
+        let relationships = category.map { #","relationships":{"category":{"data":{"id":"\#($0)"}}}"# } ?? ""
         let type = cents > 0 ? "Deposit" : "Purchase"
-        return #"{"id":"\#(id)","attributes":{"status":"SETTLED","description":"\#(description)","rawText":null,"transactionType":"\#(type)","createdAt":"\#(day)T12:00:00+11:00","amount":{"valueInBaseUnits":\#(cents)}\#(hold)}}"#
+        return #"{"id":"\#(id)","attributes":{"status":"SETTLED","description":"\#(description)","rawText":null,"transactionType":"\#(type)","createdAt":"\#(day)T12:00:00+11:00","amount":{"valueInBaseUnits":\#(cents)}\#(hold)}\#(relationships)}"#
     }
 
     private func budget(_ id: String, _ payee: String, _ milliunits: Int, _ day: String) -> String {

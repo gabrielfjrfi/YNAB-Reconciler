@@ -65,6 +65,7 @@ different, wrong answers — see §8.
 | 4 | Shared cost shortlists | claims two Up (reversible by the user) |
 | 4f | Repaid half of a bill entered at full price | one Up (plus a pass 1 pair) |
 | 5 | Full repayments, partners only | two Up |
+| 4r | Full repayment of a bill entered at full price | one Up (plus a pass 1 pair) |
 | 6 | Amount corrections | one Up + one YNAB |
 
 Everything left over is a genuine gap.
@@ -236,6 +237,31 @@ to zero the balance identity cannot notice.
 This runs *after* pass 4 because a repayment that is exactly half of one bill
 can also be equal and opposite to another — see §8.
 
+### Pass 4r — Full repayment of a bill entered at full price
+
+A partner repaid the whole of a bill that YNAB already holds at the full
+amount, so pass 1 consumed the bill and pass 5 never saw it. The YNAB row
+should be corrected to 0.00 (or deleted). It runs after pass 5 and before
+pass 6, and takes only what pass 5 leaves; the name is kept although it runs
+after 5, as 4f's is.
+
+Candidate repayments are the Up transactions left after pass 5 that are
+partner inflows (§2), not `Refund`, without a user decision, and that either
+got no shortlist in pass 4 or whose shortlist has nothing selected and is not
+tied. Candidate bills are the Up outflows of pass 1 pairs not already used by
+pass 4f, where:
+
+- `deposit.cents == −purchase.cents` exactly
+- `|deposit.date − purchase.date| ≤ reimbursementWindow` (default 14)
+- descriptions differ, case insensitively
+- categories agree, where both are set (as pass 5)
+
+Rank by ascending absolute date gap, purchase id, deposit id; claim
+one-to-one. Each claim becomes an amount correction on the pair's YNAB row:
+`ynab_cents` the full price, `up_cents` 0, `delta_cents` the deposit, and the
+deposit id recorded as the repayment. The deposit leaves its shortlist, if it
+had one, and is not offered to pass 6.
+
 ### Pass 6 — Amount corrections
 
 A YNAB row and an Up transaction of nearly the same amount: a mistyped figure.
@@ -348,7 +374,7 @@ Four actionable groups, all resolved in YNAB:
 |---|---|---|
 | **Enter in YNAB** | unmatched Up transactions not represented by a shortlist | its own amount |
 | **Enter your half** | one row per shortlist; if a purchase is selected, your share | `purchase + deposit`, or the deposit's own amount when unassigned |
-| **Correct the amount** | pass 1h, 4f and 6 pairs | `up.cents − ynab.cents` (4f: the repayment) |
+| **Correct the amount** | pass 1h, 4f, 4r and 6 pairs | `up.cents − ynab.cents` (4f and 4r: the repayment) |
 | **Check these yourself** | unmatched YNAB rows | `−ynab.cents`, assuming deletion |
 
 A repayment with a shortlist is represented **only** by its shortlist row, never
@@ -398,6 +424,12 @@ allowed into pass 4 — the refund claimed the larger charge on the strength of 
 round $46.00 remainder, and the true cancellation never happened. Excluding
 `Refund` transaction types and same-merchant pairs from pass 4, and running
 pass 5 after it, fixes it.
+
+**Full repayments before entered bills.** A partner repayment equal to a bill
+can belong to an unentered bill (pass 5) or to one YNAB already holds at the
+full price (pass 4r). Pass 4r runs after pass 5 because the unentered bill is
+the likelier owner. Before this rule, a full repayment of an entered bill was
+left over and shown as "Enter in YNAB".
 
 ---
 

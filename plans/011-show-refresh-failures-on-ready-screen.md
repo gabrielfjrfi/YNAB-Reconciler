@@ -1,4 +1,4 @@
-# 010 — Show refresh failures and the YNAB sign-in prompt on the "Ready to reconcile" screen
+# 011 — Show refresh failures and the YNAB sign-in prompt on the "Ready to reconcile" screen
 
 ## Goal
 

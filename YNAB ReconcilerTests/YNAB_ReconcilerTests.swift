@@ -1391,3 +1391,126 @@ struct SampleDataPolishTests {
         func remove(_ credential: Credential) throws {}
     }
 }
+
+/// Amend rows for a partner repayment of a bill entered at full price (plan 010).
+@MainActor
+struct RepaidAmendRowTests {
+    @Test func fullRepaymentBecomesRepaidInFull() throws {
+        let row = try amendRow(billCents: -2399, repaymentCents: 2399)
+        guard case let .repaidInFull(repayment)? = row.amend?.cause else {
+            Issue.record("Expected .repaidInFull, got \(String(describing: row.amend?.cause))")
+            return
+        }
+        #expect(repayment.cents == 2399)
+        #expect(row.detail == "Partner repaid in full")
+        #expect(row.amend?.correctedCents == 0)
+        #expect(row.balanceEffectCents == 2399)
+        #expect(!row.isSendable)
+    }
+
+    @Test func halfRepaymentStaysRepaidHalf() throws {
+        let row = try amendRow(billCents: -3050, repaymentCents: 1525)
+        guard case .repaidHalf? = row.amend?.cause else {
+            Issue.record("Expected .repaidHalf, got \(String(describing: row.amend?.cause))")
+            return
+        }
+        #expect(row.detail == "Partner repaid half")
+        #expect(row.amend?.correctedCents == -1525)
+    }
+
+    /// Reconciles one entered bill and one partner repayment, and returns the amend row.
+    private func amendRow(billCents: Int, repaymentCents: Int) throws -> ActionRow {
+        let upJSON = #"{"data":[{"id":"bill","attributes":{"status":"SETTLED","description":"Online Shop","rawText":null,"transactionType":"Purchase","createdAt":"2026-11-05T12:00:00+11:00","amount":{"valueInBaseUnits":\#(billCents)}}},{"id":"repay","attributes":{"status":"SETTLED","description":"$partner_handle","rawText":null,"transactionType":"Deposit","createdAt":"2026-11-09T12:00:00+11:00","amount":{"valueInBaseUnits":\#(repaymentCents)}}}]}"#
+        let ynabJSON = #"{"data":{"transactions":[{"id":"y-bill","date":"2026-11-05","amount":\#(billCents * 10),"payee_name":"Online Shop","cleared":"cleared","deleted":false}]}}"#
+        let up = try JSONDecoder().decode(UpResponse.self, from: Data(upJSON.utf8)).data
+        let ynab = try JSONDecoder().decode(YNABResponse.self, from: Data(ynabJSON.utf8)).normalizedTransactions().values
+
+        let model = ReconcileViewModel.sampleMode()
+        model.installFixture(up: up, ynab: ynab, categories: [], payees: [])
+        #expect(model.reconciliation?.totals.identityHolds == true)
+        let rows = model.actionGroups.first { $0.id == .amend }?.rows ?? []
+        #expect(rows.count == 1)
+        return try #require(rows.first)
+    }
+}
+
+/// When the main screen asks for a YNAB sign-in (plan 011).
+@MainActor
+struct SignInPromptTests {
+    private final class Store: CredentialStore, @unchecked Sendable {
+        private var values: [Credential: String] = [:]
+        func save(_ value: String, for credential: Credential) throws { values[credential] = value }
+        func value(for credential: Credential) throws -> String? { values[credential] }
+        func remove(_ credential: Credential) throws { values[credential] = nil }
+    }
+
+    private let suiteName = "SignInPromptTests-\(UUID().uuidString)"
+
+    private var defaults: UserDefaults {
+        UserDefaults(suiteName: suiteName)!
+    }
+
+    /// Setup complete; the YNAB token expires at `expiresAt`, renewable when `refreshToken` is set.
+    private func makeModel(
+        expiresAt: Date,
+        refreshToken: Bool = false,
+        planID: String = "plan",
+        isSampleMode: Bool = false
+    ) throws -> ReconcileViewModel {
+        defaults.set(expiresAt, forKey: "ynabTokenExpiresAt")
+        defaults.set(planID, forKey: "ynabPlanID")
+        defaults.set("account", forKey: "ynabAccountID")
+        let credentials = Store()
+        try credentials.save("up:yeah:good", for: .upToken)
+        try credentials.save("ynab", for: .ynabToken)
+        if refreshToken {
+            try credentials.save("refresh", for: .ynabRefreshToken)
+        }
+        return ReconcileViewModel(
+            defaults: defaults,
+            credentials: credentials,
+            pushedLogStorage: MemoryPushedLogStorage(),
+            isSampleMode: isSampleMode
+        )
+    }
+
+    @Test func expiredSessionWithSetupCompleteShowsThePrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: -60))
+        #expect(model.ynabSignInState == .expired)
+        #expect(!model.needsSetup)
+        #expect(model.showsYNABSignInPrompt)
+    }
+
+    @Test func signedInSessionShowsNoPrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: 3600))
+        #expect(!model.showsYNABSignInPrompt)
+    }
+
+    @Test func sampleModeShowsNoPrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: -60), isSampleMode: true)
+        #expect(!model.showsYNABSignInPrompt)
+    }
+
+    @Test func incompleteSetupShowsNoPrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: -60), planID: "")
+        #expect(model.needsSetup)
+        #expect(!model.showsYNABSignInPrompt)
+    }
+
+    @Test func signInMessageShowsThePrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: 3600))
+        model.statusMessage = ReconcileViewModel.signInRequiredMessage
+        #expect(model.showsYNABSignInPrompt)
+    }
+
+    @Test func renewableSessionShowsNoPrompt() throws {
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = try makeModel(expiresAt: Date(timeIntervalSinceNow: -60), refreshToken: true)
+        #expect(!model.showsYNABSignInPrompt)
+    }
+}

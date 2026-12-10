@@ -23,16 +23,18 @@ extension ReconcileViewModel {
     /// placeholder token, so it never asks to sign in. With `sessionExpired`, results are on
     /// screen from launch and the YNAB session has already expired. With
     /// `fakeExpiredYNABSession`, the access token has expired but a refresh token renews it
-    /// through a fake relay; otherwise the relay is never contacted.
+    /// through a fake relay; otherwise the relay is never contacted. `sessionExpiredEmpty` is
+    /// like `sessionExpired` but installs no results, so the app opens on the Ready card.
     static func fixtureLaunch(
         refreshFails: Bool,
         sessionExpired: Bool = false,
+        sessionExpiredEmpty: Bool = false,
         fakeExpiredYNABSession: Bool = false
     ) -> ReconcileViewModel {
         let suiteName = "FixtureLaunch"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        if sessionExpired || fakeExpiredYNABSession {
+        if sessionExpired || sessionExpiredEmpty || fakeExpiredYNABSession {
             defaults.set(Date(timeIntervalSinceNow: -60), forKey: "ynabTokenExpiresAt")
         }
         let box = FixtureModelBox()
@@ -113,6 +115,34 @@ extension ActionRow {
                 cause: .repaidHalf(repayment),
                 correctedCents: -3_000,
                 differenceCents: 3_000
+            )
+        )
+    }
+
+    static func repaidInFullPreview() -> ActionRow {
+        let repayment = RepaymentInfo(
+            date: try! LocalDate(isoDate: "2026-09-17"),
+            description: "$partner_handle",
+            cents: 2_399
+        )
+        return ActionRow(
+            id: "preview-repaid-in-full",
+            kind: .amend,
+            title: "Online Shop",
+            detail: AmendCause.repaidInFull(repayment).shortLabel,
+            date: try! LocalDate(isoDate: "2026-09-13"),
+            balanceEffectCents: 2_399,
+            isSendable: false,
+            ynabEntry: YNABEntry(
+                date: try! LocalDate(isoDate: "2026-09-13"),
+                payee: "Online Shop",
+                category: "Shopping",
+                cents: -2_399
+            ),
+            amend: AmendDetail(
+                cause: .repaidInFull(repayment),
+                correctedCents: 0,
+                differenceCents: 2_399
             )
         )
     }
